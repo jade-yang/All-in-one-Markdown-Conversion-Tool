@@ -1,0 +1,236 @@
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { ArrowLeft, Download, Copy, Check, FileText, AlertCircle, Loader2, WifiOff, Upload, Cpu, CheckCircle } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { getTask, downloadMarkdown } from '../api/client';
+import { useWebSocket } from '../hooks/useWebSocket';
+import { TableOfContents } from '../components/TableOfContents';
+import type { TaskResponse, WSEvent } from '../types';
+
+export function ResultPage() {
+  const { t } = useTranslation();
+  const { taskId } = useParams<{ taskId: string }>();
+  const [task, setTask] = useState<TaskResponse | null>(null);
+  const [progressMsg, setProgressMsg] = useState('');
+  const [progress, setProgress] = useState(0);
+  const [phase, setPhase] = useState<'upload' | 'process' | 'complete' | 'error'>('upload');
+  const [copied, setCopied] = useState(false);
+  const [wsDisconnected, setWsDisconnected] = useState(false);
+  const pollRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+
+  const refreshTask = useCallback(async () => {
+    if (!taskId) return;
+    try {
+      const data = await getTask(taskId);
+      setTask(data);
+      // Stop polling once done
+      if (data.status !== 'processing' && pollRef.current) {
+        clearInterval(pollRef.current);
+        pollRef.current = undefined;
+      }
+    } catch { /* handle silently */ }
+  }, [taskId]);
+
+  const handleWSEvent = useCallback((event: WSEvent) => {
+    setProgressMsg(event.message || event.event);
+    if (event.event === 'started') { setProgress(5); setPhase('upload'); }
+    if (event.event === 'detecting') { setProgress(20); setPhase('process'); }
+    if (event.event === 'converting') { setProgress(40); setPhase('process'); }
+    if (event.event === 'progress' || event.event === 'connected') { setProgress(65); setPhase('process'); }
+    if (event.event === 'completed') { setProgress(100); setPhase('complete'); refreshTask(); }
+    if (event.event === 'failed') { setProgress(100); setPhase('error'); refreshTask(); }
+  }, [refreshTask]);
+
+  // Polling fallback — only for in-progress tasks
+  useEffect(() => {
+    if (!task || task.status === 'processing') {
+      pollRef.current = setInterval(refreshTask, 2000);
+    } else {
+      if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = undefined; }
+    }
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, [refreshTask, task]);
+
+  // Only connect WS for in-progress tasks (skip for completed/cached)
+  useWebSocket({
+    taskId: taskId && task?.status === 'processing' ? taskId : null,
+    onEvent: handleWSEvent,
+    onDisconnect: () => setWsDisconnected(true),
+  });
+
+  const handleDownload = async () => {
+    if (!taskId) return;
+    try {
+      const blob = await downloadMarkdown(taskId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${task?.filename?.split('.')[0] || 'converted'}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(t('toast.downloadSuccess'));
+    } catch { toast.error(t('toast.downloadFailed')); }
+  };
+
+  const handleCopy = async () => {
+    const text = task?.markdown_full || task?.markdown_preview;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      toast.success(t('toast.copied'));
+      setTimeout(() => setCopied(false), 2000);
+    } catch { toast.error(t('toast.copyFailed')); }
+  };
+
+  const isProcessing = !task || task.status === 'processing';
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 py-8">
+      <Link
+        to="/"
+        className="inline-flex items-center gap-1.5 text-sm text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors mb-6 icon-hover"
+      >
+        <ArrowLeft size={16} />
+        {t('result.back')}
+      </Link>
+
+      {isProcessing ? (
+        <div className="glass rounded-2xl p-12 text-center animate-scale-in">
+          <div className="w-16 h-16 mx-auto mb-5 rounded-2xl bg-primary/10 flex items-center justify-center">
+            <Loader2 size={32} className="text-primary animate-spin" />
+          </div>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">{t('result.converting')}</h2>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">{progressMsg}</p>
+          {wsDisconnected && (
+            <div className="inline-flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-3 py-1 rounded-full mb-6">
+              <WifiOff size={12} />
+              {t('result.realtimeDisconnected')}
+            </div>
+          )}
+
+          {/* Phase indicators */}
+          <div className="flex items-center justify-center gap-2 mb-5">
+            {[
+              { key: 'upload', icon: Upload, label: t('result.phaseUpload') },
+              { key: 'process', icon: Cpu, label: t('result.phaseProcess') },
+              { key: 'complete', icon: CheckCircle, label: t('result.phaseDone') },
+            ].map(({ key, icon: Icon, label }) => {
+              const phases: Record<string, boolean> = { upload: phase === 'upload' || phase === 'process' || phase === 'complete', process: phase === 'process' || phase === 'complete', complete: phase === 'complete' };
+              const isActive = phases[key];
+              return (
+                <div key={key} className="flex flex-col items-center gap-1.5">
+                  <div className={`w-8 h-8 rounded-full flex items-center justify-center transition-all duration-500 ${
+                    isActive ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-800 text-gray-400'
+                  } ${key === phase ? 'animate-glow' : ''}`}>
+                    <Icon size={14} />
+                  </div>
+                  <span className={`text-[9px] font-medium ${isActive ? 'text-primary' : 'text-gray-400'}`}>
+                    {label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="max-w-xs mx-auto">
+            <div className="h-2 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden">
+              <div
+                className="h-full progress-gradient rounded-full transition-all duration-700 ease-out"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+            <p className="text-xs text-gray-400 mt-2">{progress}%</p>
+          </div>
+        </div>
+      ) : task.status === 'failed' ? (
+        <div className="glass rounded-2xl p-12 text-center animate-scale-in">
+          <div className="w-16 h-16 mx-auto mb-5 rounded-2xl bg-red-50 dark:bg-red-900/20 flex items-center justify-center">
+            <AlertCircle size={32} className="text-danger" />
+          </div>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">{t('result.failed')}</h2>
+          <p className="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto whitespace-pre-wrap mb-6">
+            {task.error_message || t('result.unknownError')}
+          </p>
+          <Link
+            to="/"
+            className="inline-block px-6 py-2.5 rounded-xl text-sm font-semibold btn-primary gradient-primary"
+          >
+            {t('result.retry')}
+          </Link>
+        </div>
+      ) : (
+        <div className="animate-float-up">
+          {/* Header */}
+          <div className="mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+              <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg gradient-primary flex items-center justify-center">
+                  <FileText size={16} className="text-white" />
+                </div>
+                {task.filename || task.source_url?.split('/').pop() || 'Result'}
+              </h1>
+              <div className="flex items-center gap-3 mt-1.5">
+                {task.detected_format && (
+                  <span className="text-xs px-2 py-0.5 rounded-md bg-primary/10 text-primary font-medium">
+                    {task.detected_format.replace('.', '').toUpperCase()}
+                  </span>
+                )}
+                <span className="text-xs text-gray-400 dark:text-gray-500">
+                  {task.markdown_length?.toLocaleString()} 字符
+                </span>
+                {task.completed_at && (
+                  <span className="text-xs text-gray-400 dark:text-gray-500">
+                    {new Date(task.completed_at).toLocaleString('zh-CN')}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleCopy}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all card-hover"
+              >
+                {copied ? <Check size={16} className="text-success" /> : <Copy size={16} />}
+                {copied ? t('result.copied') : t('result.copy')}
+              </button>
+              <button
+                onClick={handleDownload}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold btn-primary gradient-primary"
+              >
+                <Download size={16} />
+                {t('result.download')}
+              </button>
+            </div>
+          </div>
+
+          {/* Content */}
+          <div className="glass rounded-2xl overflow-hidden card-hover">
+            <div className="px-5 py-3 border-b border-gray-100 dark:border-gray-800/50 bg-gray-50/50 dark:bg-gray-800/20 flex items-center gap-2">
+              <div className="flex gap-1.5">
+                <div className="w-3 h-3 rounded-full bg-red-400/70" />
+                <div className="w-3 h-3 rounded-full bg-amber-400/70" />
+                <div className="w-3 h-3 rounded-full bg-green-400/70" />
+              </div>
+              <span className="text-xs text-gray-400 dark:text-gray-500 ml-2 font-mono">
+                {task.filename || 'output'}.md
+              </span>
+            </div>
+            <div className="p-6">
+              <TableOfContents markdown={task.markdown_full || task.markdown_preview || ''} />
+              <div className="max-h-[55vh] overflow-auto">
+                <pre className="text-sm text-gray-800 dark:text-gray-200 font-mono leading-relaxed whitespace-pre-wrap break-words">
+                  {task.markdown_full || task.markdown_preview || t('result.emptyResult')}
+                </pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,37 @@
+services:
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - mid-network
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: packages/markitdown-web/backend/Dockerfile
+    environment:
+      - STORAGE_DIR=/app/storage
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-50}
+      - RESULT_TTL_HOURS=${RESULT_TTL_HOURS:-24}
+      - LLM_ENABLED=${LLM_ENABLED:-false}
+      - EXIFTOOL_PATH=${EXIFTOOL_PATH:-/usr/bin/exiftool}
+    volumes:
+      - mid_storage:/app/storage
+    restart: unless-stopped
+    networks:
+      - mid-network
+
+networks:
+  mid-network:
+    driver: bridge
+
+volumes:
+  mid_storage:
+    driver: local
