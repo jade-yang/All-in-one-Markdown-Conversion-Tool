@@ -186,8 +186,9 @@ sed -i "s/^PORT=.*/PORT=${PORT}/" .env
 info "当前 .env 配置:"
 grep -E '^(PORT|MAX_FILE_SIZE_MB|RESULT_TTL_HOURS|LLM_ENABLED|EXIFTOOL_PATH)=' .env || true
 # ---------- 运行 docker 部署命令 ----------
-info "构建并启动容器: docker compose up -d --build --force-recreate --no-cache (不使用缓存强制重建，构建时间较长，请耐心等待)..."
-$COMPOSE_CMD up -d --build --force-recreate --no-cache
+info "构建并启动容器: 先 docker compose build --no-cache 强制重建镜像(不使用缓存)，再 docker compose up -d --force-recreate 强制重建容器..."
+$COMPOSE_CMD build --no-cache
+$COMPOSE_CMD up -d --force-recreate
 
 ok "容器已启动，当前状态:"
 $COMPOSE_CMD ps
