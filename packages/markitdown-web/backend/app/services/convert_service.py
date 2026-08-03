@@ -8,9 +8,14 @@ from pathlib import Path
 from markitdown import MarkItDown
 from markitdown import FileConversionException, UnsupportedFormatException
 
-from ..config import UPLOAD_DIR, RESULTS_DIR, RESULT_TTL_HOURS
+from ..config import UPLOAD_DIR, RESULTS_DIR, RESULT_PREVIEW_LIMIT
 from ..db.database import save_task, update_task_result
 from ..ws.manager import ws_manager
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Plain function so it can be passed to run_in_executor."""
+    path.write_text(text, encoding="utf-8")
 
 
 class ConvertService:
@@ -47,7 +52,9 @@ class ConvertService:
         })
 
         try:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
+
+            # Conversion is CPU-bound; keep it off the event loop.
             result = await loop.run_in_executor(
                 None,
                 lambda: self.md.convert_local(str(file_path)),
@@ -55,16 +62,23 @@ class ConvertService:
 
             markdown_text = result.text_content
             markdown_length = len(markdown_text)
+            preview = markdown_text[:RESULT_PREVIEW_LIMIT]
 
-            # Save result to file
+            # Save result to file — blocking disk I/O, off the event loop so a
+            # huge result (e.g. from a large EPUB) cannot stall every request.
             result_path = RESULTS_DIR / f"{task_id}.md"
-            result_path.write_text(markdown_text, encoding="utf-8")
+            await loop.run_in_executor(None, _write_text, result_path, markdown_text)
 
-            update_task_result(
-                task_id=task_id,
-                status="completed",
-                markdown_text=markdown_text,
-                markdown_length=markdown_length,
+            # Persist only a bounded preview in the database. This is a fast,
+            # small write; run it off the loop anyway for safety.
+            await loop.run_in_executor(
+                None,
+                update_task_result,
+                task_id,
+                "completed",
+                preview,
+                markdown_length,
+                None,
             )
 
             await ws_manager.send(task_id, "completed", {
@@ -74,26 +88,14 @@ class ConvertService:
             })
 
         except (FileConversionException, UnsupportedFormatException) as e:
-            update_task_result(
-                task_id=task_id,
-                status="failed",
-                markdown_text="",
-                markdown_length=0,
-                error_message=str(e),
-            )
+            await _persist_failure(task_id, e)
             await ws_manager.send(task_id, "failed", {
                 "error": str(e),
                 "message": f"转换失败: {e}",
             })
 
         except Exception as e:
-            update_task_result(
-                task_id=task_id,
-                status="failed",
-                markdown_text="",
-                markdown_length=0,
-                error_message=str(e),
-            )
+            await _persist_failure(task_id, e)
             await ws_manager.send(task_id, "failed", {
                 "error": str(e),
                 "message": f"未知错误: {e}",
@@ -115,7 +117,9 @@ class ConvertService:
         })
 
         try:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
+
+            # Conversion is CPU/network-bound; keep it off the event loop.
             result = await loop.run_in_executor(
                 None,
                 lambda: self.md.convert_uri(url),
@@ -123,15 +127,19 @@ class ConvertService:
 
             markdown_text = result.text_content
             markdown_length = len(markdown_text)
+            preview = markdown_text[:RESULT_PREVIEW_LIMIT]
 
             result_path = RESULTS_DIR / f"{task_id}.md"
-            result_path.write_text(markdown_text, encoding="utf-8")
+            await loop.run_in_executor(None, _write_text, result_path, markdown_text)
 
-            update_task_result(
-                task_id=task_id,
-                status="completed",
-                markdown_text=markdown_text,
-                markdown_length=markdown_length,
+            await loop.run_in_executor(
+                None,
+                update_task_result,
+                task_id,
+                "completed",
+                preview,
+                markdown_length,
+                None,
             )
 
             await ws_manager.send(task_id, "completed", {
@@ -141,17 +149,26 @@ class ConvertService:
             })
 
         except Exception as e:
-            update_task_result(
-                task_id=task_id,
-                status="failed",
-                markdown_text="",
-                markdown_length=0,
-                error_message=str(e),
-            )
+            await _persist_failure(task_id, e)
             await ws_manager.send(task_id, "failed", {
                 "error": str(e),
                 "message": f"转换失败: {e}",
             })
 
 
+async def _persist_failure(task_id: str, e: Exception) -> None:
+    """Record a failed task without blocking the event loop."""
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(
+        None,
+        update_task_result,
+        task_id,
+        "failed",
+        "",
+        0,
+        str(e),
+    )
+
+
 convert_service = ConvertService()
+

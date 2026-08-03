@@ -5,7 +5,7 @@ Database layer — SQLite for conversion history (IP-isolated)
 import sqlite3
 import datetime as _dt
 from pathlib import Path
-from ..config import DATABASE_PATH
+from ..config import DATABASE_PATH, RESULT_PREVIEW_LIMIT
 
 def _now() -> str:
     return _dt.datetime.now(_dt.UTC).isoformat()
@@ -50,10 +50,13 @@ def save_task(task_id, client_ip, status, filename=None, source_url=None, file_s
     conn.close()
 
 def update_task_result(task_id, status, markdown_text, markdown_length, error_message=None):
-    preview = markdown_text[:5000] if markdown_text else None
+    # Persist only a bounded preview. The full Markdown text is already saved
+    # to the results directory and served from disk; storing it here would bloat
+    # the database and make every completed task's write path O(megabytes).
+    preview = (markdown_text or "")[:RESULT_PREVIEW_LIMIT] or None
     conn = get_db()
     conn.execute("UPDATE conversions SET status=?, markdown_preview=?, markdown_full=?, markdown_length=?, error_message=?, completed_at=? WHERE task_id=?",
-        (status, preview, markdown_text, markdown_length, error_message, _now(), task_id))
+        (status, preview, None, markdown_length, error_message, _now(), task_id))
     conn.commit()
     conn.close()
 
@@ -63,6 +66,17 @@ def get_task(task_id, client_ip=None):
         row = conn.execute("SELECT * FROM conversions WHERE task_id=? AND client_ip=?", (task_id, client_ip)).fetchone()
     else:
         row = conn.execute("SELECT * FROM conversions WHERE task_id=?", (task_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+def get_task_status(task_id, client_ip=None):
+    """Read task metadata without loading the potentially large Markdown body."""
+    conn = get_db()
+    columns = "task_id, client_ip, status, filename, source_url, file_size, detected_format, markdown_length, created_at, completed_at, error_message"
+    if client_ip:
+        row = conn.execute(f"SELECT {columns} FROM conversions WHERE task_id=? AND client_ip=?", (task_id, client_ip)).fetchone()
+    else:
+        row = conn.execute(f"SELECT {columns} FROM conversions WHERE task_id=?", (task_id,)).fetchone()
     conn.close()
     return dict(row) if row else None
 

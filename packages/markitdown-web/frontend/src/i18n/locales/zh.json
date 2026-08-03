@@ -73,7 +73,13 @@
     "preparing": "准备中...",
     "phaseUpload": "上传",
     "phaseProcess": "处理",
-    "phaseDone": "完成"
+    "phaseDone": "完成",
+    "loadMore": "加载更多",
+    "retryLoad": "重新加载内容",
+    "truncatedNotice": "预览已截断（已显示 {{shown}} / {{total}} 字符），完整内容请下载。",
+    "previewCapNotice": "在线预览已显示上限，完整内容请下载 .md 文件。",
+    "allLoaded": "已显示全部内容",
+    "copyPreviewNotice": "已复制预览内容（完整内容请下载）"
   },
   "common": {
     "poweredBy": "Powered by markitdown · Convert anything to Markdown",
@@ -89,6 +95,7 @@
     "conversionFailed": "转换失败",
     "copied": "已复制到剪贴板",
     "copyFailed": "复制失败",
+    "contentLoadFailed": "内容加载失败，请重试",
     "downloadFailed": "下载失败",
     "downloadSuccess": "下载完成",
     "deleted": "已删除",

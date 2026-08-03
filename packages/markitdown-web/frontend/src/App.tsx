@@ -15,7 +15,9 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
-      retry: 2,
+      // F-05 fix: 从 retry:2 降到 retry:1，降低失败查询对后端的负载放大
+      // （api/client.ts 的 fetch 抛 Error 无 status 码，无法精确区分 4xx/5xx，故统一降次数）
+      retry: 1,
     },
   },
 });
@@ -54,6 +56,14 @@ export default function App() {
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/result/:taskId" element={<ResultPage />} />
               <Route path="/history" element={<HistoryPage />} />
+              {/* F-04 fix: catch-all 404，未知路径显示 404 而非空白 */}
+              <Route path="*" element={
+                <div className="max-w-md mx-auto px-4 py-24 text-center">
+                  <h1 className="text-6xl font-extrabold text-gray-300 dark:text-gray-700 mb-4">404</h1>
+                  <p className="text-gray-500 dark:text-gray-400 mb-6">页面不存在</p>
+                  <a href="/" className="inline-block px-6 py-2.5 rounded-xl text-sm font-semibold btn-primary gradient-primary">返回首页</a>
+                </div>
+              } />
             </Routes>
           </main>
         </Layout>

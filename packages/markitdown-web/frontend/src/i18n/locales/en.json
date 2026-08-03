@@ -73,7 +73,13 @@
     "preparing": "Preparing...",
     "phaseUpload": "Upload",
     "phaseProcess": "Process",
-    "phaseDone": "Done"
+    "phaseDone": "Done",
+    "loadMore": "Load more",
+    "retryLoad": "Retry loading content",
+    "truncatedNotice": "Preview truncated ({{shown}} / {{total}} chars shown). Download for the full content.",
+    "previewCapNotice": "Online preview reached its display limit. Download the .md file for the full content.",
+    "allLoaded": "All content is shown",
+    "copyPreviewNotice": "Copied preview (download for full content)"
   },
   "common": {
     "poweredBy": "Powered by markitdown · Convert anything to Markdown",
@@ -89,6 +95,7 @@
     "conversionFailed": "Conversion failed",
     "copied": "Copied to clipboard",
     "copyFailed": "Copy failed",
+    "contentLoadFailed": "Failed to load content, please retry",
     "downloadFailed": "Download failed",
     "downloadSuccess": "Download complete",
     "deleted": "Deleted",

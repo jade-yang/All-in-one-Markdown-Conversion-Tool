@@ -7,6 +7,17 @@ interface UrlInputProps {
   onUrlChange: (url: string) => void;
 }
 
+// F-02 fix: 客户端 URL 安全校验（纵深防御，不替代后端 V-01 SSRF 防护）
+// 仅允许 http/https 协议，阻断 file://、data:、ftp:// 等被提交到后端
+export function isSafeUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export function UrlInput({ url, onUrlChange }: UrlInputProps) {
   const { t } = useTranslation();
   const [focused, setFocused] = useState(false);
@@ -58,6 +69,13 @@ export function UrlInput({ url, onUrlChange }: UrlInputProps) {
           <span className="inline-flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
             {platform === 'youtube' && t('home.youtubeDetected')}
             {platform === 'wikipedia' && t('home.wikipediaDetected')}
+          </span>
+        </div>
+      )}
+      {url && !isSafeUrl(url) && (
+        <div className="px-4 pb-3 animate-fade-in">
+          <span className="text-xs text-red-500 dark:text-red-400">
+            {t('home.invalidUrl', '仅支持 http/https 协议')}
           </span>
         </div>
       )}

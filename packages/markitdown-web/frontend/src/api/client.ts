@@ -1,4 +1,4 @@
-import type { TaskResponse, HistoryResponse, FormatsResponse, DashboardStats } from '../types';
+import type { TaskResponse, TaskStatusResponse, HistoryResponse, FormatsResponse, DashboardStats } from '../types';
 
 const BASE = '/api/v1';
 
@@ -34,9 +34,37 @@ export async function convertUrl(url: string): Promise<TaskResponse> {
   return res.json();
 }
 
-export async function getTask(taskId: string): Promise<TaskResponse> {
+export async function getTask(taskId: string): Promise<TaskStatusResponse> {
   const res = await fetch(`${BASE}/convert/${taskId}`);
   if (!res.ok) throw new Error('Task not found');
+  return res.json();
+}
+
+export async function getResult(taskId: string, downloadUrl?: string): Promise<string> {
+  const res = await fetch(downloadUrl || `${BASE}/convert/${taskId}/download`);
+  if (!res.ok) throw new Error('Result not available');
+  return res.text();
+}
+
+export interface ContentSlice {
+  content: string;
+  offset: number;
+  length: number;
+  total: number;
+}
+
+/**
+ * Fetch a bounded slice of a completed result. The full document (potentially
+ * tens of MB for a large EPUB) is never downloaded at once — the result page
+ * pages through it with successive offset/limit calls.
+ */
+export async function getContentSlice(
+  taskId: string,
+  offset = 0,
+  limit = 200000
+): Promise<ContentSlice> {
+  const res = await fetch(`${BASE}/convert/${taskId}/content?offset=${offset}&limit=${limit}`);
+  if (!res.ok) throw new Error('Content not available');
   return res.json();
 }
 

@@ -13,12 +13,26 @@ export interface TaskResponse {
   error_message?: string;
 }
 
+export interface TaskStatusResponse {
+  task_id: string;
+  status: 'processing' | 'completed' | 'failed';
+  filename?: string;
+  source_url?: string;
+  file_size?: number;
+  detected_format?: string;
+  markdown_length?: number;
+  created_at?: string;
+  completed_at?: string;
+  error_message?: string;
+  download_url?: string;
+}
+
 export interface HistoryItem {
   task_id: string;
-  filename: string;
-  file_size: number;
-  detected_format: string;
-  markdown_length: number;
+  filename?: string;
+  file_size?: number;
+  detected_format?: string;
+  markdown_length?: number;
   status: string;
   created_at: string;
   completed_at?: string;

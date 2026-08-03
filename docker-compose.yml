@@ -1,0 +1,46 @@
+# ============================================================
+# 根目录 docker-compose.yml
+# 在仓库根直接运行：docker compose up -d --build
+# build context 从根目录解析，无需 cd 到子目录
+# ============================================================
+name: markitdown-web
+
+services:
+  frontend:
+    build:
+      context: ./packages/markitdown-web/frontend
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-9090}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - mid-network
+
+  backend:
+    build:
+      # context 为仓库根，backend Dockerfile 里的 COPY packages/... 才能正确解析
+      context: .
+      dockerfile: packages/markitdown-web/backend/Dockerfile
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-date-header"]
+    environment:
+      - STORAGE_DIR=/app/storage
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-50}
+      - RESULT_TTL_HOURS=${RESULT_TTL_HOURS:-24}
+      - LLM_ENABLED=${LLM_ENABLED:-false}
+      - EXIFTOOL_PATH=${EXIFTOOL_PATH:-/usr/bin/exiftool}
+    volumes:
+      - mid_storage:/app/storage
+    restart: unless-stopped
+    networks:
+      - mid-network
+
+networks:
+  mid-network:
+    driver: bridge
+
+volumes:
+  mid_storage:
+    driver: local

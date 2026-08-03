@@ -17,6 +17,12 @@ RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "50"))
 MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
 
+# Only this many characters of a result are persisted in the database.
+# The full result lives in RESULTS_DIR/{task_id}.md and is served/streamed
+# from disk, so storing megabyte-sized blobs in SQLite is never necessary.
+# (A large EPUB can easily produce many MB of Markdown text.)
+RESULT_PREVIEW_LIMIT = int(os.getenv("RESULT_PREVIEW_LIMIT", "100000"))
+
 RESULT_TTL_HOURS = int(os.getenv("RESULT_TTL_HOURS", "24"))
 
 ALLOWED_EXTENSIONS = {

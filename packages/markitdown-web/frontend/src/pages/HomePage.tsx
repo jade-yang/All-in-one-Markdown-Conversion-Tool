@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { FileUp, Link2, Zap, ArrowRight, Sparkles } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { FileDropZone } from '../components/FileDropZone';
-import { UrlInput } from '../components/UrlInput';
+import { UrlInput, isSafeUrl } from '../components/UrlInput';
 import { SEOHead } from '../components/SEOHead';
 import { StructuredData } from '../components/StructuredData';
 import { uploadFile, convertUrl } from '../api/client';
@@ -49,7 +49,10 @@ export function HomePage() {
     }
   }, [tab, files, url, loading, navigate, t]);
 
-  const canConvert = (tab === 'file' && files.length > 0) || (tab === 'url' && url.trim());
+  // F-02 fix: url tab 额外校验 isSafeUrl，非法协议（file:// 等）禁用提交按钮
+  const canConvert =
+    (tab === 'file' && files.length > 0) ||
+    (tab === 'url' && url.trim() && isSafeUrl(url.trim()));
 
   return (
     <div>

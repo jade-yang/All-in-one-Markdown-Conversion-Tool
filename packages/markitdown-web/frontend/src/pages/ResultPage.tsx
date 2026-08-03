@@ -1,12 +1,20 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Download, Copy, Check, FileText, AlertCircle, Loader2, WifiOff, Upload, Cpu, CheckCircle } from 'lucide-react';
+import { ArrowLeft, Download, Copy, Check, FileText, AlertCircle, Loader2, WifiOff, Upload, Cpu, CheckCircle, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getTask, downloadMarkdown } from '../api/client';
+import { getTask, getContentSlice, downloadMarkdown } from '../api/client';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { TableOfContents } from '../components/TableOfContents';
 import type { TaskResponse, WSEvent } from '../types';
+
+// Characters fetched per request. The full document (tens of MB for large
+// EPUBs) is never downloaded or rendered at once — only bounded pages are,
+// so the browser never has to lay out a multi-megabyte text node.
+const PAGE_SIZE = 200_000;
+// Hard cap on how much text is kept in the DOM. Beyond this the user is
+// directed to download the file instead.
+const MAX_DISPLAY_CHARS = 2_000_000;
 
 export function ResultPage() {
   const { t } = useTranslation();
@@ -17,20 +25,48 @@ export function ResultPage() {
   const [phase, setPhase] = useState<'upload' | 'process' | 'complete' | 'error'>('upload');
   const [copied, setCopied] = useState(false);
   const [wsDisconnected, setWsDisconnected] = useState(false);
+  // Paginated content state — only a bounded slice is ever in memory/DOM.
+  const [content, setContent] = useState('');
+  const [contentOffset, setContentOffset] = useState(0);
+  const [totalChars, setTotalChars] = useState(0);
+  const [loadingContent, setLoadingContent] = useState(false);
+  const loadingContentRef = useRef(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+
+  const fetchSlice = useCallback(async (offset: number, append: boolean) => {
+    if (!taskId || loadingContentRef.current) return;
+    loadingContentRef.current = true;
+    setLoadingContent(true);
+    try {
+      const slice = await getContentSlice(taskId, offset, PAGE_SIZE);
+      setTotalChars(slice.total);
+      setContentOffset(offset + slice.content.length);
+      setContent(prev => (append ? prev + slice.content : slice.content));
+    } catch {
+      // Keep whatever was already loaded; the UI offers a retry button.
+      toast.error(t('toast.contentLoadFailed'));
+    } finally {
+      loadingContentRef.current = false;
+      setLoadingContent(false);
+    }
+  }, [taskId, t]);
 
   const refreshTask = useCallback(async () => {
     if (!taskId) return;
     try {
       const data = await getTask(taskId);
-      setTask(data);
-      // Stop polling once done
+      // Stop polling as soon as the compact status response reaches a terminal state.
+      // Loading a large result may take longer than the polling interval.
       if (data.status !== 'processing' && pollRef.current) {
         clearInterval(pollRef.current);
         pollRef.current = undefined;
       }
+      setTask(data);
+      if (data.status === 'completed') {
+        await fetchSlice(0, false);
+      }
     } catch { /* handle silently */ }
-  }, [taskId]);
+  }, [taskId, fetchSlice]);
 
   const handleWSEvent = useCallback((event: WSEvent) => {
     setProgressMsg(event.message || event.event);
@@ -61,6 +97,12 @@ export function ResultPage() {
     onDisconnect: () => setWsDisconnected(true),
   });
 
+  const loadMore = useCallback(() => {
+    if (contentOffset >= totalChars) return;
+    if (content.length >= MAX_DISPLAY_CHARS) return;
+    fetchSlice(contentOffset, true);
+  }, [contentOffset, totalChars, content.length, fetchSlice]);
+
   const handleDownload = async () => {
     if (!taskId) return;
     try {
@@ -76,12 +118,12 @@ export function ResultPage() {
   };
 
   const handleCopy = async () => {
-    const text = task?.markdown_full || task?.markdown_preview;
-    if (!text) return;
+    if (!content) return;
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(content);
       setCopied(true);
       toast.success(t('toast.copied'));
+      if (contentOffset < totalChars) toast(t('result.copyPreviewNotice'));
       setTimeout(() => setCopied(false), 2000);
     } catch { toast.error(t('toast.copyFailed')); }
   };
@@ -221,11 +263,71 @@ export function ResultPage() {
               </span>
             </div>
             <div className="p-6">
-              <TableOfContents markdown={task.markdown_full || task.markdown_preview || ''} />
+              <TableOfContents markdown={content} />
               <div className="max-h-[55vh] overflow-auto">
-                <pre className="text-sm text-gray-800 dark:text-gray-200 font-mono leading-relaxed whitespace-pre-wrap break-words">
-                  {task.markdown_full || task.markdown_preview || t('result.emptyResult')}
-                </pre>
+                {loadingContent && !content ? (
+                  <div className="flex items-center justify-center gap-2 py-12 text-gray-400">
+                    <Loader2 size={16} className="animate-spin" />
+                    <span className="text-sm">{t('common.loading')}</span>
+                  </div>
+                ) : (
+                  <pre className="text-sm text-gray-800 dark:text-gray-200 font-mono leading-relaxed whitespace-pre-wrap break-words">
+                    {content || t('result.emptyResult')}
+                  </pre>
+                )}
+              </div>
+
+              {/* Pagination / status footer */}
+              <div className="mt-4 flex flex-col items-center gap-2">
+                {task.status === 'completed' && !content && !loadingContent && (
+                  <button
+                    onClick={() => fetchSlice(0, false)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium text-primary hover:bg-primary/10 transition-all"
+                  >
+                    <RefreshCw size={14} />
+                    {t('result.retryLoad')}
+                  </button>
+                )}
+
+                {content && contentOffset < totalChars && content.length < MAX_DISPLAY_CHARS && (
+                  <>
+                    <p className="text-xs text-gray-400 dark:text-gray-500">
+                      {t('result.truncatedNotice', {
+                        shown: content.length.toLocaleString(),
+                        total: totalChars.toLocaleString(),
+                      })}
+                    </p>
+                    <button
+                      onClick={loadMore}
+                      disabled={loadingContent}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold btn-primary gradient-primary disabled:opacity-60"
+                    >
+                      {loadingContent ? (
+                        <>
+                          <Loader2 size={14} className="animate-spin" />
+                          {t('common.loading')}
+                        </>
+                      ) : (
+                        <>
+                          <Download size={14} />
+                          {t('result.loadMore')}
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
+
+                {content && content.length >= MAX_DISPLAY_CHARS && contentOffset < totalChars && (
+                  <p className="text-xs text-gray-400 dark:text-gray-500">
+                    {t('result.previewCapNotice')}
+                  </p>
+                )}
+
+                {content && contentOffset >= totalChars && totalChars > 0 && (
+                  <p className="text-xs text-gray-400 dark:text-gray-500">
+                    {t('result.allLoaded')}
+                  </p>
+                )}
               </div>
             </div>
           </div>
