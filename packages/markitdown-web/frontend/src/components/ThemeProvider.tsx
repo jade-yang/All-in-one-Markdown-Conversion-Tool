@@ -1,13 +1,5 @@
-import { createContext, useContext, useEffect, useState, useCallback } from 'react';
-
-type Theme = 'light' | 'dark';
-
-interface ThemeContextType {
-  theme: Theme;
-  toggle: () => void;
-}
-
-const ThemeContext = createContext<ThemeContextType>({ theme: 'light', toggle: () => {} });
+import { useEffect, useState, useCallback } from 'react';
+import { ThemeContext, type Theme } from './ThemeContext';
 
 const STORAGE_KEY = 'mid_theme';
 
@@ -15,7 +7,9 @@ function getInitial(): Theme {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored === 'dark' || stored === 'light') return stored;
-  } catch {}
+  } catch {
+    // Storage can be unavailable in privacy-restricted browser contexts.
+  }
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
@@ -29,7 +23,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     } else {
       root.classList.remove('dark');
     }
-    try { localStorage.setItem(STORAGE_KEY, theme); } catch {}
+    try { localStorage.setItem(STORAGE_KEY, theme); } catch {
+      // Theme still applies for the current session when storage is unavailable.
+    }
   }, [theme]);
 
   const toggle = useCallback(() => {
@@ -41,8 +37,4 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       {children}
     </ThemeContext.Provider>
   );
-}
-
-export function useTheme() {
-  return useContext(ThemeContext);
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CircleHelp } from 'lucide-react';
 
@@ -8,14 +8,13 @@ interface HelpButtonProps {
 
 export function HelpButton({ onOpen }: HelpButtonProps) {
   const { t } = useTranslation();
-  const [showBadge, setShowBadge] = useState(false);
-
-  useEffect(() => {
-    const seen = localStorage.getItem('help_seen');
-    if (!seen) {
-      setShowBadge(true);
+  const [showBadge, setShowBadge] = useState(() => {
+    try {
+      return !localStorage.getItem('help_seen');
+    } catch {
+      return false;
     }
-  }, []);
+  });
 
   const handleClick = () => {
     if (showBadge) {

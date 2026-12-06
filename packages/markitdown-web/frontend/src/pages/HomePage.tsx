@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { FileUp, Link2, Zap, ArrowRight, Sparkles } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { FileDropZone } from '../components/FileDropZone';
-import { UrlInput, isSafeUrl } from '../components/UrlInput';
+import { UrlInput } from '../components/UrlInput';
+import { isSafeUrl } from '../utils/url';
 import { SEOHead } from '../components/SEOHead';
 import { StructuredData } from '../components/StructuredData';
 import { uploadFile, convertUrl } from '../api/client';
@@ -41,8 +42,9 @@ export function HomePage() {
         toast.success(t('toast.urlSuccess'));
         navigate(`/result/${result.task_id}`);
       }
-    } catch (err: any) {
-      toast.error(err.message || t('toast.conversionFailed'));
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : t('toast.conversionFailed');
+      toast.error(message || t('toast.conversionFailed'));
     } finally {
       setLoading(false);
       setUploadProgress({ current: 0, total: 0 });

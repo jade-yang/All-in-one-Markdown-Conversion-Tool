@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link2, Video, Globe } from 'lucide-react';
+import { isSafeUrl } from '../utils/url';
 
 interface UrlInputProps {
   url: string;
@@ -8,16 +9,7 @@ interface UrlInputProps {
 }
 
 // F-02 fix: 客户端 URL 安全校验（纵深防御，不替代后端 V-01 SSRF 防护）
-// 仅允许 http/https 协议，阻断 file://、data:、ftp:// 等被提交到后端
-export function isSafeUrl(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return u.protocol === 'http:' || u.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
+// 仅允许 http/https 协议，阻断 file://、data://、ftp:// 等被提交到后端
 export function UrlInput({ url, onUrlChange }: UrlInputProps) {
   const { t } = useTranslation();
   const [focused, setFocused] = useState(false);

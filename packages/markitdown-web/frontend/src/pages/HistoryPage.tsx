@@ -7,11 +7,13 @@ import toast from 'react-hot-toast';
 import { getHistory, deleteHistory } from '../api/client';
 import { SEOHead } from '../components/SEOHead';
 import type { HistoryItem } from '../types';
+import { useNow } from '../hooks/useNow';
 
 export function HistoryPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
+  const now = useNow();
 
   const { data, isLoading } = useQuery({
     queryKey: ['history', page],
@@ -28,7 +30,8 @@ export function HistoryPage() {
   });
 
   const formatTime = (iso: string) => {
-    const diff = Date.now() - new Date(iso).getTime();
+    if (now === null) return new Date(iso).toLocaleDateString();
+    const diff = now - new Date(iso).getTime();
     if (diff < 60000) return t('time.justNow');
     if (diff < 3600000) return t('time.minutesAgo', { n: Math.floor(diff / 60000) });
     if (diff < 86400000) return t('time.hoursAgo', { n: Math.floor(diff / 3600000) });
