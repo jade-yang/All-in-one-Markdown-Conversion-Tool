@@ -57,7 +57,7 @@ services:
       - no-new-privileges:true
     pids_limit: 256
     mem_limit: 2g
-    cpus: 2.0
+    cpus: ${BACKEND_CPUS:-2.0}
     stop_grace_period: 30s
     logging: *default-logging
     environment:
@@ -129,7 +129,7 @@ services:
       - no-new-privileges:true
     pids_limit: 128
     mem_limit: 2g
-    cpus: 2.0
+    cpus: ${WORKER_CPUS:-2.0}
     stop_grace_period: 30s
     logging: *default-logging
     environment:

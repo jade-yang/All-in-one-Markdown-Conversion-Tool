@@ -61,6 +61,7 @@ open http://localhost:8080
 | `CONVERSION_WORKER_SECRET` | 空（必填） | worker 共享密钥，至少 32 字符；用 `openssl rand -hex 32` 生成 |
 | `CONVERSION_WORKER_TIMEOUT_SECONDS` | `330` | 后端等待 worker 的 HTTP 超时，应大于解析硬超时 |
 | `WORKER_MAX_CONCURRENCY` | `2` | worker 同时执行的解析任务数 |
+| `BACKEND_CPUS` / `WORKER_CPUS` | `2.0` / `2.0` | 后端与 worker 的 CPU 上限；单核服务器设为 `1.0` |
 | `RESULT_TTL_HOURS` | `24` | 转换结果保留小时数 |
 | `CLEANUP_INTERVAL_SECONDS` | `3600` | TTL 清理执行间隔 |
 | `RESULT_SLICE_MAX_CHARS` | `1000000` | 单次内容分片最大字符数 |

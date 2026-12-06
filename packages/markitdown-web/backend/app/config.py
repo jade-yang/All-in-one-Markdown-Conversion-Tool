@@ -124,4 +124,3 @@ ALLOWED_EXTENSIONS = {
 }
 
 DATABASE_PATH = STORAGE_DIR / "db" / "markitdown.db"
-DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
