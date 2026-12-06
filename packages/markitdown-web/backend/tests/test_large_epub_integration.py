@@ -18,8 +18,21 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.services.convert_service import convert_service
+from app.services import convert_service as convert_service_module
+from app.services.conversion_worker_server import _run_conversion
 from app.db import database as db_mod
 from app.api import convert as convert_mod
+from app.security import AuthContext
+
+PRINCIPAL = AuthContext(
+    session_id="session",
+    user_id="user-1",
+    email="user@example.com",
+    display_name="User",
+    tenant_id="tenant-1",
+    tenant_name="Workspace",
+    role="owner",
+)
 
 
 def build_epub(path: Path, n_chapters=40):
@@ -75,12 +88,23 @@ class LargeEpubIntegrationTest(unittest.TestCase):
 
             task_id = "smoke-task-1"
 
+            async def run_sandbox_parser(job_task_id, file_path):
+                output = results / f"{job_task_id}.md"
+                metadata = await asyncio.to_thread(
+                    _run_conversion, job_task_id, file_path, output
+                )
+                return output, metadata["length"]
+
             with (
                 patch.object(convert_mod, "RESULTS_DIR", results),
                 patch.object(db_mod, "DATABASE_PATH", db_path),
                 patch.object(convert_mod, "UPLOAD_DIR", upload),
                 patch("app.services.convert_service.RESULTS_DIR", results),
-                patch("app.services.convert_service.UPLOAD_DIR", upload),
+                patch.object(
+                    convert_service_module.conversion_worker_client,
+                    "convert",
+                    side_effect=run_sandbox_parser,
+                ),
             ):
                 db_mod.init_db()
                 asyncio.run(
@@ -89,6 +113,8 @@ class LargeEpubIntegrationTest(unittest.TestCase):
                         original_filename="book.epub",
                         task_id=task_id,
                         file_size=epub.stat().st_size,
+                        tenant_id=PRINCIPAL.tenant_id,
+                        created_by=PRINCIPAL.user_id,
                         client_ip="127.0.0.1",
                     )
                 )
@@ -119,16 +145,21 @@ class LargeEpubIntegrationTest(unittest.TestCase):
                     {
                         "type": "http", "method": "GET", "path": "/api/v1/convert/x/content",
                         "raw_path": b"/api/v1/convert/x/content", "query_string": b"",
-                        "headers": [(b"x-forwarded-for", b"127.0.0.1")],
+                        "headers": [],
                         "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8000),
                         "scheme": "http",
+                        "state": {"auth": PRINCIPAL},
                     }
                 )
-                first = convert_mod.get_content_slice(req, task_id, offset=0, limit=1000)
+                first = convert_mod.get_content_slice(
+                    req, task_id, offset=0, limit=1000, principal=PRINCIPAL
+                )
                 self.assertEqual(first["total"], len(full_text))
                 self.assertEqual(first["content"], full_text[:1000])
 
-                second = convert_mod.get_content_slice(req, task_id, offset=1000, limit=1000)
+                second = convert_mod.get_content_slice(
+                    req, task_id, offset=1000, limit=1000, principal=PRINCIPAL
+                )
                 self.assertEqual(second["content"], full_text[1000:2000])
 
                 # Verify the DB preview matches the file prefix (bounded)

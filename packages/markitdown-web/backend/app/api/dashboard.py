@@ -1,19 +1,14 @@
-
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Depends
 
 from ..db.database import get_dashboard_stats
+from ..security import AuthContext, require_permission
 
 router = APIRouter()
 
 
-def _get_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
-
-
 @router.get("")
-async def dashboard_stats(request: Request):
-    ip = _get_ip(request)
-    return get_dashboard_stats(client_ip=ip)
+async def dashboard_stats(
+    request: Request,
+    principal: AuthContext = Depends(require_permission("dashboard:read")),
+):
+    return get_dashboard_stats(tenant_id=principal.tenant_id)

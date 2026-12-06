@@ -22,8 +22,14 @@ ACCEPTED_FILE_EXTENSIONS = [
 
 class AudioConverter(DocumentConverter):
     """
-    Converts audio files to markdown via extraction of metadata (if `exiftool` is installed), and speech transcription (if `speech_recognition` is installed).
+    Converts audio files to markdown via metadata extraction and optional
+    speech transcription. Transcription is disabled by default because it
+    sends audio to Google.
     """
+
+    def __init__(self, *, enable_transcription: bool = False):
+        super().__init__()
+        self._enable_transcription = enable_transcription
 
     def accepts(
         self,
@@ -88,8 +94,9 @@ class AudioConverter(DocumentConverter):
         else:
             audio_format = None
 
-        # Transcribe
-        if audio_format:
+        # Transcribe only after an explicit opt-in; recognize_google sends
+        # audio to an external service.
+        if audio_format and self._enable_transcription:
             try:
                 transcript = transcribe_audio(file_stream, audio_format=audio_format)
                 if transcript:

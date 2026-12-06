@@ -4,6 +4,8 @@ from typing import BinaryIO, Any
 from charset_normalizer import from_bytes
 from .._base_converter import DocumentConverter, DocumentConverterResult
 from .._stream_info import StreamInfo
+from .._exceptions import ResourceLimitExceeded
+from .._parser_limits import ParserLimits, read_stream_limited
 
 ACCEPTED_MIME_TYPE_PREFIXES = [
     "text/csv",
@@ -41,35 +43,31 @@ class CsvConverter(DocumentConverter):
         stream_info: StreamInfo,
         **kwargs: Any,  # Options to pass to the converter
     ) -> DocumentConverterResult:
-        # Read the file content
-        if stream_info.charset:
-            content = file_stream.read().decode(stream_info.charset)
-        else:
-            content = str(from_bytes(file_stream.read()).best())
+        limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
+        raw = read_stream_limited(file_stream, limits.max_csv_bytes)
+        content = raw.decode(stream_info.charset) if stream_info.charset else str(
+            from_bytes(raw).best()
+        )
 
-        # Parse CSV content
+        # Parse CSV content with explicit row and column bounds.
         reader = csv.reader(io.StringIO(content))
-        rows = list(reader)
-
-        if not rows:
+        try:
+            header = next(reader)
+        except StopIteration:
             return DocumentConverterResult(markdown="")
+        if len(header) > limits.max_csv_columns:
+            raise ResourceLimitExceeded("CSV 列数超过限制")
 
-        # Create markdown table
-        markdown_table = []
-
-        # Add header row
-        markdown_table.append("| " + " | ".join(rows[0]) + " |")
-
-        # Add separator row
-        markdown_table.append("| " + " | ".join(["---"] * len(rows[0])) + " |")
-
-        # Add data rows
-        for row in rows[1:]:
-            # Make sure row has the same number of columns as header
-            while len(row) < len(rows[0]):
-                row.append("")
-            # Truncate if row has more columns than header
-            row = row[: len(rows[0])]
+        markdown_table = ["| " + " | ".join(header) + " |"]
+        markdown_table.append("| " + " | ".join(["---"] * len(header)) + " |")
+        row_count = 1
+        for row in reader:
+            row_count += 1
+            if row_count > limits.max_csv_rows:
+                raise ResourceLimitExceeded("CSV 行数超过限制")
+            if len(row) > limits.max_csv_columns:
+                raise ResourceLimitExceeded("CSV 列数超过限制")
+            row = row[: len(header)] + [""] * max(0, len(header) - len(row))
             markdown_table.append("| " + " | ".join(row) + " |")
 
         result = "\n".join(markdown_table)

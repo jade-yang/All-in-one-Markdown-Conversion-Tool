@@ -28,13 +28,11 @@ pip install openai
 
 ### Command Line
 
-```bash
-markitdown document.pdf --use-plugins --llm-client openai --llm-model gpt-4o
-```
+The CLI does not construct an external LLM client. Use the Python API below when you want cloud OCR.
 
 ### Python API
 
-Pass `llm_client` and `llm_model` to `MarkItDown()` exactly as you would for image descriptions:
+Pass `llm_client`, `llm_model`, and the explicit `allow_cloud_ai=True` consent flag to `MarkItDown()`:
 
 ```python
 from markitdown import MarkItDown
@@ -44,13 +42,14 @@ md = MarkItDown(
     enable_plugins=True,
     llm_client=OpenAI(),
     llm_model="gpt-4o",
+    allow_cloud_ai=True,
 )
 
 result = md.convert("document_with_images.pdf")
 print(result.text_content)
 ```
 
-If no `llm_client` is provided the plugin still loads, but OCR is silently skipped — falling back to the standard built-in converter.
+If `allow_cloud_ai` is not true, the plugin does not register OCR converters and the standard built-in converters remain active. The environment opt-in is `MARKITDOWN_ALLOW_CLOUD_AI=true`; the default is false.
 
 ### Custom Prompt
 
@@ -61,6 +60,7 @@ md = MarkItDown(
     enable_plugins=True,
     llm_client=OpenAI(),
     llm_model="gpt-4o",
+    allow_cloud_ai=True,
     llm_prompt="Extract all text from this image, preserving table structure.",
 )
 ```
@@ -80,12 +80,19 @@ md = MarkItDown(
         api_version="2024-02-01",
     ),
     llm_model="gpt-4o",
+    allow_cloud_ai=True,
 )
 ```
 
+## Cloud AI data governance
+
+Cloud OCR is opt-in. When enabled, the plugin extracts embedded images (and, for scanned PDFs, rendered page images) and sends those images plus the extraction prompt to the OpenAI-compatible endpoint configured by `llm_client`. Document text, file names, and API keys are not intentionally added to the prompt, but image pixels may contain any sensitive content present in the source document.
+
+The plugin does not persist images or prompts. The external provider's retention, training, region, and access policies still apply; review them before enabling cloud processing. Use `allow_cloud_ai=True` only for documents you are authorized to share, prefer a provider with zero-retention settings where available, and disable the plugin or leave the flag false for confidential material.
+
 ## How It Works
 
-When `MarkItDown(enable_plugins=True, llm_client=..., llm_model=...)` is called:
+When `MarkItDown(enable_plugins=True, llm_client=..., llm_model=..., allow_cloud_ai=True)` is called:
 
 1. MarkItDown discovers the plugin via the `markitdown.plugin` entry point group
 2. It calls `register_converters()`, forwarding all kwargs including `llm_client` and `llm_model`
@@ -150,6 +157,7 @@ md = MarkItDown(
     enable_plugins=True,
     llm_client=OpenAI(),   # required
     llm_model="gpt-4o",    # required
+    allow_cloud_ai=True,  # explicit consent to send images externally
 )
 ```
 

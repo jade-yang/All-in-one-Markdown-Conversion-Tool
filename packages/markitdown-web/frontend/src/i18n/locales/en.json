@@ -5,6 +5,30 @@
     "history": "History",
     "recent": "Recent"
   },
+  "auth": {
+    "title": "Welcome back",
+    "subtitle": "Sign in to use your workspace and keep conversion history secure",
+    "login": "Sign in",
+    "register": "Create account",
+    "loginTitle": "Sign in to your account",
+    "registerTitle": "Create an account and workspace",
+    "email": "Email",
+    "password": "Password",
+    "displayName": "Display name",
+    "tenantName": "Workspace name",
+    "tenantOptional": "Optional",
+    "submitLogin": "Sign in",
+    "submitRegister": "Create account",
+    "switchToRegister": "No account yet? Register",
+    "switchToLogin": "Already have an account? Sign in",
+    "passwordHint": "At least 12 characters",
+    "logout": "Sign out",
+    "workspace": "Workspace",
+    "selectWorkspace": "Switch workspace",
+    "workspaceSwitched": "Workspace switched",
+    "sessionExpired": "Your session is invalid or expired",
+    "retry": "Retry"
+  },
   "home": {
     "badge": "AI-Ready Markdown Conversion",
     "title1": "Convert Any File",
@@ -28,7 +52,7 @@
     "maxFiles": "Max 5 files",
     "removeAll": "Clear all",
     "addMore": "Click to add more files",
-    "footerPrivacy": "No registration · Original files not stored · Results kept for 24 hours"
+    "footerPrivacy": "Secure after sign-in · Original files are not kept long-term · Results kept for 24 hours"
   },
   "dashboard": {
     "title": "Dashboard",

@@ -1,0 +1,144 @@
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.19"
+      - name: Verify dependency locks
+        run: |
+          uv lock --check --project packages/markitdown
+          uv lock --check --project packages/markitdown-mcp
+          uv lock --check --project packages/markitdown-web/backend
+          uv lock --check --project packages/markitdown-ocr
+          uv lock --check --project packages/markitdown-sample-plugin
+      - name: Audit locked Python dependencies
+        id: python-audit
+        continue-on-error: true
+        run: |
+          mkdir -p sbom
+          status=0
+          audit_one() {
+            uvx --from pip-audit==2.9.0 pip-audit -r "$1" \
+              --format json --output "sbom/$2-cve.json" || status=1
+          }
+          audit_one packages/markitdown/requirements.lock markitdown
+          audit_one packages/markitdown-mcp/requirements.lock markitdown-mcp
+          audit_one packages/markitdown-web/backend/requirements.lock backend
+          audit_one packages/markitdown-ocr/requirements.lock markitdown-ocr
+          audit_one packages/markitdown-sample-plugin/requirements.lock sample-plugin
+          exit "$status"
+      - name: Generate Python CycloneDX SBOMs
+        run: |
+          mkdir -p sbom
+          generate_one() {
+            uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements "$1" \
+              --sv 1.6 --of json --output-reproducible --mc-type application \
+              --output "sbom/$2.cdx.json" --validate
+          }
+          generate_one packages/markitdown/requirements.lock markitdown
+          generate_one packages/markitdown-mcp/requirements.lock markitdown-mcp
+          generate_one packages/markitdown-web/backend/requirements.lock backend
+          generate_one packages/markitdown-ocr/requirements.lock markitdown-ocr
+          generate_one packages/markitdown-sample-plugin/requirements.lock sample-plugin
+      - name: Validate SBOM contents
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          files = sorted(Path("sbom").glob("*.cdx.json"))
+          assert len(files) == 5, f"expected 5 SBOMs, found {len(files)}"
+          for path in files:
+              data = json.loads(path.read_text(encoding="utf-8"))
+              assert data["bomFormat"] == "CycloneDX", path
+              assert data["specVersion"] == "1.6", path
+              assert data.get("components"), path
+          PY
+      - name: Upload Python security artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-python
+          path: sbom/
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Enforce Python CVE policy
+        if: steps.python-audit.outcome == 'failure'
+        run: exit 1
+
+  frontend-dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: packages/markitdown-web/frontend/package-lock.json
+      - name: Install locked frontend dependencies
+        working-directory: packages/markitdown-web/frontend
+        run: npm ci
+      - name: Audit frontend dependencies
+        id: frontend-audit
+        continue-on-error: true
+        working-directory: packages/markitdown-web/frontend
+        run: |
+          mkdir -p ../../sbom
+          set +e
+          npm audit --audit-level=high --json > ../../sbom/frontend-cve.json
+          status=$?
+          set -e
+          exit "$status"
+      - name: Generate frontend CycloneDX SBOM
+        working-directory: packages/markitdown-web/frontend
+        run: |
+          mkdir -p ../../sbom
+          npx --yes \
+            --package @cyclonedx/cyclonedx-npm@7.0.1 \
+            --package ajv@8 \
+            --package ajv-formats@3 \
+            --package ajv-formats-draft2019@1.6.1 \
+            cyclonedx-npm \
+            --package-lock-only --sv 1.6 --of JSON --output-reproducible \
+            --output-file ../../sbom/frontend.cdx.json --validate
+      - name: Validate frontend SBOM
+        run: |
+          node - <<'JS'
+          const fs = require('node:fs');
+          const data = JSON.parse(fs.readFileSync('sbom/frontend.cdx.json', 'utf8'));
+          if (data.bomFormat !== 'CycloneDX' || data.specVersion !== '1.6') {
+            throw new Error('Invalid CycloneDX SBOM');
+          }
+          if (!Array.isArray(data.components) || data.components.length === 0) {
+            throw new Error('Frontend SBOM has no components');
+          }
+          JS
+      - name: Upload frontend security artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-frontend
+          path: sbom/
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Enforce frontend CVE policy
+        if: steps.frontend-audit.outcome == 'failure'
+        run: exit 1

@@ -1,3 +1,6 @@
+[tool.uv.sources]
+markitdown = { path = "../markitdown", editable = true }
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

@@ -12,6 +12,8 @@ from ._base_converter import DocumentConverterResult, DocumentConverter
 from ._stream_info import StreamInfo
 from ._exceptions import (
     MarkItDownException,
+    ArchiveLimitExceeded,
+    ResourceLimitExceeded,
     MissingDependencyException,
     FailedConversionAttempt,
     FileConversionException,
@@ -24,6 +26,8 @@ __all__ = [
     "DocumentConverter",
     "DocumentConverterResult",
     "MarkItDownException",
+    "ArchiveLimitExceeded",
+    "ResourceLimitExceeded",
     "MissingDependencyException",
     "FailedConversionAttempt",
     "FileConversionException",

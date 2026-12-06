@@ -5,6 +5,30 @@
     "history": "历史",
     "recent": "最近转换"
   },
+  "auth": {
+    "title": "欢迎回来",
+    "subtitle": "登录以使用你的工作区并安全保存转换记录",
+    "login": "登录",
+    "register": "创建账户",
+    "loginTitle": "登录账户",
+    "registerTitle": "创建账户与工作区",
+    "email": "邮箱",
+    "password": "密码",
+    "displayName": "显示名称",
+    "tenantName": "工作区名称",
+    "tenantOptional": "可选",
+    "submitLogin": "登录",
+    "submitRegister": "创建账户",
+    "switchToRegister": "还没有账户？立即注册",
+    "switchToLogin": "已有账户？返回登录",
+    "passwordHint": "至少 12 个字符",
+    "logout": "退出登录",
+    "workspace": "工作区",
+    "selectWorkspace": "切换工作区",
+    "workspaceSwitched": "工作区已切换",
+    "sessionExpired": "会话无效或已过期",
+    "retry": "重试"
+  },
   "home": {
     "badge": "AI-Ready Markdown 转换",
     "title1": "转换任何文件",
@@ -28,7 +52,7 @@
     "maxFiles": "最多 5 个文件",
     "removeAll": "清空",
     "addMore": "点击添加更多文件",
-    "footerPrivacy": "无需注册，不存储原始文件 · 转换结果保留 24 小时"
+    "footerPrivacy": "登录后安全保存 · 原始文件不长期存储 · 转换结果保留 24 小时"
   },
   "dashboard": {
     "title": "仪表盘",

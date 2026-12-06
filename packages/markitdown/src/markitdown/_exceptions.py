@@ -31,6 +31,18 @@ class MissingDependencyException(MarkItDownException):
     pass
 
 
+class ArchiveLimitExceeded(MarkItDownException):
+    """Raised when an archive exceeds configured decompression resource limits."""
+
+    pass
+
+
+class ResourceLimitExceeded(MarkItDownException):
+    """Raised when input, parser state, or output exceeds a configured limit."""
+
+    pass
+
+
 class UnsupportedFormatException(MarkItDownException):
     """
     Thrown when no suitable converter was found for the given file.

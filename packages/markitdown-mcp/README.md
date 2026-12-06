@@ -1,7 +1,7 @@
 # MarkItDown-MCP
 
 > [!IMPORTANT]
-> The MarkItDown-MCP package is meant for **local use**, with local trusted agents. In particular, when running the MCP server with Streamable HTTP or SSE, it binds to `localhost` by default, and is not exposed to other machines on the network or Internet. In this configuration, it is meant to be a direct alternative to the STDIO transport, which may be more convenient in some cases. DO NOT bind the server to other interfaces unless you understand the [security implications](#security-considerations) of doing so.
+> The MarkItDown-MCP package is meant for **local use**, with local trusted agents. STDIO mode retains local-file support. Streamable HTTP/SSE mode requires a Bearer token, disables `file:` URIs, and applies SSRF-safe outbound downloads. It still binds to `localhost` by default. DO NOT expose it to other machines without TLS and a strong `MARKITDOWN_MCP_AUTH_TOKEN`; see [Security Considerations](#security-considerations).
 
 
 [![PyPI](https://img.shields.io/pypi/v/markitdown-mcp.svg)](https://pypi.org/project/markitdown-mcp/)
@@ -29,17 +29,20 @@ To run the MCP server, using STDIO (default), use the following command:
 markitdown-mcp
 ```
 
-To run the MCP server, using Streamable HTTP and SSE, use the following command:
+To run the MCP server with Streamable HTTP and SSE, set a strong Bearer token first. Remote mode rejects `file:` URIs and only permits `http:`, `https:`, and `data:`.
 
-```bash	
+```bash
+export MARKITDOWN_MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
 markitdown-mcp --http --host 127.0.0.1 --port 3001
 ```
+
+Clients must send `Authorization: Bearer $MARKITDOWN_MCP_AUTH_TOKEN`. Use a TLS reverse proxy before binding to a non-localhost interface.
 
 ## Running in Docker
 
 To run `markitdown-mcp` in Docker, build the Docker image using the provided Dockerfile:
 ```bash
-docker build -t markitdown-mcp:latest .
+docker build -f packages/markitdown-mcp/Dockerfile -t markitdown-mcp:latest .
 ```
 
 And run it using:
@@ -131,7 +134,11 @@ Finally:
 
 ## Security Considerations
 
-The server does not support authentication, and runs with the privileges of the user running it. For this reason, when running in SSE or Streamable HTTP mode, the server binds by default to `localhost`. Even still, it is important to recognize that the server can be accessed by any process or users on the same local machine, and that the `convert_to_markdown` tool can be used to read any file that the server's user has access to, or any data from the network. If you require additional security, consider running the server in a sandboxed environment, such as a virtual machine or container, and ensure that the user permissions are properly configured to limit access to sensitive files and network segments. Above all, DO NOT bind the server to other interfaces (non-localhost) unless you understand the security implications of doing so.
+STDIO mode runs with the privileges of the current user and can read any `file:` URI that user can access. Use it only with trusted local agents.
+
+Streamable HTTP/SSE mode requires `MARKITDOWN_MCP_AUTH_TOKEN` (at least 16 characters; use at least 32 random bytes in production). Every MCP route validates `Authorization: Bearer <token>` with a constant-time comparison. Remote mode rejects `file:` URIs, accepts only `http:`, `https:`, and `data:`, and routes HTTP(S) through an SSRF-safe downloader that validates every redirect, pins DNS to a validated public IP, restricts ports, and caps response size.
+
+The server still runs with the host user's privileges. Run it in a sandboxed container or VM, keep the token secret, and terminate TLS at a trusted reverse proxy before exposing non-localhost interfaces.
 
 ## Trademarks
 

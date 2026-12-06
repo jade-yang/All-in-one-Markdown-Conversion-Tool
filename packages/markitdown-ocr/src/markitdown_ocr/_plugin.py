@@ -3,7 +3,9 @@ Plugin registration for markitdown-ocr.
 Registers OCR-enhanced converters with priority-based replacement strategy.
 """
 
+import os
 from typing import Any
+
 from markitdown import MarkItDown
 
 from ._ocr_service import LLMVisionOCRService
@@ -28,10 +30,24 @@ def register_converters(markitdown: MarkItDown, **kwargs: Any) -> None:
     Args:
         markitdown: MarkItDown instance to register converters with
         **kwargs: Additional keyword arguments that may include:
-            - llm_client: OpenAI-compatible client for LLM-based OCR (required for OCR to work)
+            - llm_client: OpenAI-compatible client for LLM-based OCR
             - llm_model: Model name (e.g., 'gpt-4o')
             - llm_prompt: Custom prompt for text extraction
+            - allow_cloud_ai: Explicit consent to send document images to the
+              configured external AI provider. Defaults to false and can also
+              be enabled with MARKITDOWN_ALLOW_CLOUD_AI=true.
     """
+    allow_cloud_ai = kwargs.get("allow_cloud_ai")
+    if allow_cloud_ai is None:
+        allow_cloud_ai = os.getenv("MARKITDOWN_ALLOW_CLOUD_AI", "false").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+            "on",
+        )
+    if not allow_cloud_ai:
+        return
+
     # Create OCR service — reads the same llm_client/llm_model kwargs
     # that MarkItDown itself already accepts for image descriptions
     llm_client = kwargs.get("llm_client")

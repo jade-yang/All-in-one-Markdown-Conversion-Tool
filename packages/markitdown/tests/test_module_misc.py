@@ -402,7 +402,7 @@ def test_markitdown_remote() -> None:
     reason="do not run remotely run speech transcription tests",
 )
 def test_speech_transcription() -> None:
-    markitdown = MarkItDown()
+    markitdown = MarkItDown(enable_audio_transcription=True)
 
     # Test WAV files, MP3 and M4A files
     for file_name in ["test.wav", "test.mp3", "test.m4a"]:

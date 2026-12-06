@@ -5,6 +5,7 @@ import { FileText, Clock, LayoutDashboard, Menu } from 'lucide-react';
 import { LanguageToggle } from './LanguageToggle';
 import { ThemeToggle } from './ThemeToggle';
 import { HelpButton } from './HelpButton';
+import { UserMenu } from './UserMenu';
 
 export function Layout({ children, onHelpOpen }: { children: React.ReactNode; onHelpOpen: () => void }) {
   const { t } = useTranslation();
@@ -51,6 +52,7 @@ export function Layout({ children, onHelpOpen }: { children: React.ReactNode; on
               })}
             </nav>
 
+            <UserMenu />
             <LanguageToggle />
             <ThemeToggle />
             <HelpButton onOpen={onHelpOpen} />
@@ -84,7 +86,7 @@ export function Layout({ children, onHelpOpen }: { children: React.ReactNode; on
         )}
       </header>
 
-      <main className="flex-1">
+      <main id="main-content" className="flex-1">
         {children}
       </main>
 

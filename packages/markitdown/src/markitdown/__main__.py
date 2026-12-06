@@ -127,6 +127,12 @@ def main():
     )
 
     parser.add_argument(
+        "--enable-audio-transcription",
+        action="store_true",
+        help="Opt in to speech transcription via Google (audio is sent to an external service).",
+    )
+
+    parser.add_argument(
         "--list-plugins",
         action="store_true",
         help="List installed 3rd-party plugins. Plugins are loaded when using the -p or --use-plugin option.",
@@ -200,6 +206,10 @@ def main():
             )
         sys.exit(0)
 
+    markitdown_kwargs = {"enable_plugins": args.use_plugins}
+    if args.enable_audio_transcription:
+        markitdown_kwargs["enable_audio_transcription"] = True
+
     if args.use_docintel:
         if args.endpoint is None:
             _exit_with_error(
@@ -208,9 +218,7 @@ def main():
         elif args.filename is None:
             _exit_with_error("Filename is required when using Document Intelligence.")
 
-        markitdown = MarkItDown(
-            enable_plugins=args.use_plugins, docintel_endpoint=args.endpoint
-        )
+        markitdown = MarkItDown(docintel_endpoint=args.endpoint, **markitdown_kwargs)
     elif args.use_cu:
         if args.cu_endpoint is None:
             _exit_with_error(
@@ -240,9 +248,9 @@ def main():
                     _exit_with_error(f"Unknown file type: {name}")
             cu_kwargs["cu_file_types"] = cu_types
 
-        markitdown = MarkItDown(enable_plugins=args.use_plugins, **cu_kwargs)
+        markitdown = MarkItDown(**markitdown_kwargs, **cu_kwargs)
     else:
-        markitdown = MarkItDown(enable_plugins=args.use_plugins)
+        markitdown = MarkItDown(**markitdown_kwargs)
 
     if args.filename is None:
         result = markitdown.convert_stream(

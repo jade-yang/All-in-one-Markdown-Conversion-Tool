@@ -7,6 +7,18 @@ from unittest.mock import patch
 from starlette.requests import Request
 
 from app.api import convert, history
+from app.security import AuthContext
+
+
+PRINCIPAL = AuthContext(
+    session_id="session",
+    user_id="user-1",
+    email="user@example.com",
+    display_name="User",
+    tenant_id="tenant-1",
+    tenant_name="Workspace",
+    role="owner",
+)
 
 
 def _request() -> Request:
@@ -21,6 +33,7 @@ def _request() -> Request:
             "client": ("127.0.0.1", 50000),
             "server": ("127.0.0.1", 8000),
             "scheme": "http",
+            "state": {"auth": PRINCIPAL},
         }
     )
 
@@ -42,7 +55,7 @@ class HistoryTests(unittest.TestCase):
 
         with patch.object(history, "get_history", return_value=(legacy_rows, 1)):
             response = asyncio.run(
-                history.list_history(_request(), page=1, limit=20, format=None)
+                history.list_history(_request(), page=1, limit=20, format=None, principal=PRINCIPAL)
             )
 
         self.assertEqual(response.total, 1)
@@ -72,7 +85,7 @@ class HistoryTests(unittest.TestCase):
                 convert, "RESULTS_DIR", Path(temp_dir)
             ):
                 response = asyncio.run(
-                    convert.get_conversion_status(_request(), "large-task")
+                    convert.get_conversion_status(_request(), "large-task", principal=PRINCIPAL)
                 )
 
         payload = response.model_dump(exclude_none=True)
@@ -95,7 +108,7 @@ class HistoryTests(unittest.TestCase):
                 convert, "RESULTS_DIR", Path(temp_dir)
             ):
                 response = asyncio.run(
-                    convert.download_result(_request(), "url-task")
+                    convert.download_result(_request(), "url-task", principal=PRINCIPAL)
                 )
 
         self.assertIn("converted.md", response.headers["content-disposition"])
@@ -113,7 +126,9 @@ class HistoryTests(unittest.TestCase):
             with patch.object(convert, "get_task_status", return_value=task), patch.object(
                 convert, "RESULTS_DIR", Path(temp_dir)
             ):
-                res = convert.get_content_slice(_request(), "slice-task", offset=10, limit=5)
+                res = convert.get_content_slice(
+                    _request(), "slice-task", offset=10, limit=5, principal=PRINCIPAL
+                )
 
         self.assertEqual(res["content"], "01234")
         self.assertEqual(res["offset"], 10)
@@ -128,7 +143,9 @@ class HistoryTests(unittest.TestCase):
                 convert, "RESULTS_DIR", Path(temp_dir)
             ):
                 with self.assertRaises(Exception):
-                    convert.get_content_slice(_request(), "slice-task", offset=-1, limit=5)
+                    convert.get_content_slice(
+                        _request(), "slice-task", offset=-1, limit=5, principal=PRINCIPAL
+                    )
 
 
 if __name__ == "__main__":

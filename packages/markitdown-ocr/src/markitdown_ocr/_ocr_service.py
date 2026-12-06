@@ -4,10 +4,13 @@ Provides LLM Vision-based image text extraction.
 """
 
 import base64
+import logging
 from typing import Any, BinaryIO
 from dataclasses import dataclass
 
 from markitdown import StreamInfo
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -104,7 +107,15 @@ class LLMVisionOCRService:
                 text=text.strip() if text else "",
                 backend_used="llm_vision",
             )
-        except Exception as e:
-            return OCRResult(text="", backend_used="llm_vision", error=str(e))
+        except Exception as exc:
+            logger.warning(
+                "Cloud AI OCR request failed error_type=%s",
+                type(exc).__name__,
+            )
+            return OCRResult(
+                text="",
+                backend_used="llm_vision",
+                error="Cloud AI OCR request failed",
+            )
         finally:
             image_stream.seek(0)

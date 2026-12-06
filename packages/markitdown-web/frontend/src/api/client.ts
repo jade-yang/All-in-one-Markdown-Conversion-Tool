@@ -1,4 +1,4 @@
-import type { TaskResponse, TaskStatusResponse, HistoryResponse, FormatsResponse, DashboardStats } from '../types';
+import type { AuthPayload, TaskResponse, TaskStatusResponse, HistoryResponse, FormatsResponse, DashboardStats } from '../types';
 
 const BASE = '/api/v1';
 
@@ -49,6 +49,7 @@ export async function getResult(taskId: string, downloadUrl?: string): Promise<s
 export interface ContentSlice {
   content: string;
   offset: number;
+  next_offset: number;
   length: number;
   total: number;
 }
@@ -102,4 +103,77 @@ export async function getDashboardStats(): Promise<DashboardStats> {
   const res = await fetch(`${BASE}/dashboard`);
   if (!res.ok) throw new Error('Failed to fetch dashboard stats');
   return res.json();
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+async function authRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}/auth${path}`, {
+    credentials: 'same-origin',
+    ...init,
+  });
+  if (!res.ok) {
+    const payload: unknown = await res.json().catch(() => null);
+    let message = res.statusText || 'Request failed';
+    if (typeof payload === 'object' && payload !== null && 'detail' in payload) {
+      const detail = payload.detail;
+      if (typeof detail === 'string') message = detail;
+    }
+    throw new ApiError(message, res.status);
+  }
+  return res.json() as T;
+}
+
+export function getMe(signal?: AbortSignal): Promise<AuthPayload> {
+  return authRequest<AuthPayload>('/me', { signal });
+}
+
+export function login(email: string, password: string): Promise<AuthPayload> {
+  return authRequest<AuthPayload>('/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export function register(
+  email: string,
+  password: string,
+  displayName: string,
+  tenantName?: string,
+): Promise<AuthPayload> {
+  return authRequest<AuthPayload>('/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email,
+      password,
+      display_name: displayName,
+      tenant_name: tenantName || null,
+    }),
+  });
+}
+
+export function switchTenant(tenantId: string): Promise<AuthPayload> {
+  return authRequest<AuthPayload>('/switch-tenant', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tenant_id: tenantId }),
+  });
+}
+
+export async function logout(): Promise<void> {
+  const res = await fetch(`${BASE}/auth/logout`, {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+  if (!res.ok) throw new ApiError(res.statusText || 'Logout failed', res.status);
 }

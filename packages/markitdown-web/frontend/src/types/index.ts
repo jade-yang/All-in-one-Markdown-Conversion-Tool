@@ -1,3 +1,28 @@
+export interface User {
+  id: string;
+  email: string;
+  display_name: string;
+}
+
+export interface TenantMembership {
+  tenant_id: string;
+  tenant_name: string;
+  tenant_slug: string;
+  role: 'owner' | 'admin' | 'member';
+}
+
+export interface AuthPayload {
+  user: User;
+  active_tenant: {
+    id: string;
+    name: string;
+    role: 'owner' | 'admin' | 'member';
+  };
+  memberships: TenantMembership[];
+  access_token?: string;
+  token_type?: string;
+}
+
 export interface TaskResponse {
   task_id: string;
   status: 'processing' | 'completed' | 'failed';

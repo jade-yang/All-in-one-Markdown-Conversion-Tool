@@ -4,6 +4,7 @@ Extracts images from PDFs and performs OCR while maintaining document context.
 """
 
 import io
+import logging
 import sys
 from typing import Any, BinaryIO, Optional
 
@@ -13,6 +14,8 @@ from markitdown._exceptions import (
     MISSING_DEPENDENCY_MESSAGE,
 )
 from ._ocr_service import LLMVisionOCRService
+
+logger = logging.getLogger(__name__)
 
 # Import dependencies
 _dependency_exc_info = None
@@ -377,9 +380,14 @@ class PdfConverterWithOCR(DocumentConverter):
                                 "*[No text could be extracted from this page]*"
                             )
 
-                    except Exception as e:
+                    except Exception as exc:
+                        logger.warning(
+                            "Scanned PDF page processing failed page=%d error_type=%s",
+                            page_num,
+                            type(exc).__name__,
+                        )
                         markdown_parts.append(
-                            f"*[Error processing page {page_num}: {str(e)}]*"
+                            f"*[Error processing page {page_num}]*"
                         )
                         continue
 
@@ -410,9 +418,14 @@ class PdfConverterWithOCR(DocumentConverter):
                                 "*[No text could be extracted from this page]*"
                             )
 
-                    except Exception as e:
+                    except Exception as exc:
+                        logger.warning(
+                            "Scanned PDF page processing failed page=%d error_type=%s",
+                            page_num,
+                            type(exc).__name__,
+                        )
                         markdown_parts.append(
-                            f"*[Error processing page {page_num}: {str(e)}]*"
+                            f"*[Error processing page {page_num}]*"
                         )
                         continue
                 doc.close()

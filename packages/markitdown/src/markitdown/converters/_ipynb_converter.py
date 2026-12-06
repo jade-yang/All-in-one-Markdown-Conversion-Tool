@@ -2,7 +2,8 @@ from typing import BinaryIO, Any
 import json
 
 from .._base_converter import DocumentConverter, DocumentConverterResult
-from .._exceptions import FileConversionException
+from .._exceptions import FileConversionException, ResourceLimitExceeded
+from .._parser_limits import ParserLimits, read_stream_limited
 from .._stream_info import StreamInfo
 
 CANDIDATE_MIME_TYPE_PREFIXES = [
@@ -33,7 +34,9 @@ class IpynbConverter(DocumentConverter):
                 cur_pos = file_stream.tell()
                 try:
                     encoding = stream_info.charset or "utf-8"
-                    notebook_content = file_stream.read().decode(encoding)
+                    limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
+                    raw = read_stream_limited(file_stream, limits.max_json_bytes)
+                    notebook_content = raw.decode(encoding)
                     return (
                         "nbformat" in notebook_content
                         and "nbformat_minor" in notebook_content
@@ -49,10 +52,14 @@ class IpynbConverter(DocumentConverter):
         stream_info: StreamInfo,
         **kwargs: Any,  # Options to pass to the converter
     ) -> DocumentConverterResult:
-        # Parse and convert the notebook
+        # Parse and convert the notebook with bounded JSON input and cell count.
         encoding = stream_info.charset or "utf-8"
-        notebook_content = file_stream.read().decode(encoding=encoding)
-        return self._convert(json.loads(notebook_content))
+        limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
+        raw = read_stream_limited(file_stream, limits.max_json_bytes)
+        notebook = json.loads(raw.decode(encoding=encoding))
+        if len(notebook.get("cells", [])) > limits.max_notebook_cells:
+            raise ResourceLimitExceeded("Notebook 单元格数超过限制")
+        return self._convert(notebook)
 
     def _convert(self, notebook_content: dict) -> DocumentConverterResult:
         """Helper function that converts notebook JSON content to Markdown."""

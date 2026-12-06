@@ -42,6 +42,35 @@ result = md.convert("test.xlsx")
 print(result.text_content)
 ```
 
+### Audio transcription opt-in
+
+Google speech transcription is disabled by default because audio is sent to an external service. Enable it only when you explicitly accept that behavior:
+
+```python
+md = MarkItDown(enable_audio_transcription=True)
+```
+
+The equivalent CLI flag is `--enable-audio-transcription`; the environment opt-in is `MARKITDOWN_ENABLE_AUDIO_TRANSCRIPTION=true`.
+
+### Cloud AI opt-in
+
+Passing an `llm_client` enables external image description, and the OCR plugin additionally requires explicit consent before sending document images to a cloud model:
+
+```python
+md = MarkItDown(
+    enable_plugins=True,
+    llm_client=client,
+    llm_model="gpt-4o",
+    allow_cloud_ai=True,
+)
+```
+
+`allow_cloud_ai` defaults to false; the environment opt-in is `MARKITDOWN_ALLOW_CLOUD_AI=true`. Review the configured provider's retention and training policies before enabling it.
+
+### Archive resource limits
+
+ZIP-based containers are checked before conversion. Defaults can be overridden with `MARKITDOWN_MAX_ARCHIVE_ENTRIES`, `MARKITDOWN_MAX_ARCHIVE_UNCOMPRESSED_MB`, `MARKITDOWN_MAX_ARCHIVE_ENTRY_MB`, `MARKITDOWN_MAX_ARCHIVE_COMPRESSION_RATIO`, and `MARKITDOWN_MAX_ARCHIVE_DEPTH`.
+
 ### More Information
 
 For more information, and full documentation, see the project [README.md](https://github.com/microsoft/markitdown) on GitHub.

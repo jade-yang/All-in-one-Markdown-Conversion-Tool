@@ -4,6 +4,7 @@ from typing import BinaryIO, Any
 from charset_normalizer import from_bytes
 from .._base_converter import DocumentConverter, DocumentConverterResult
 from .._stream_info import StreamInfo
+from .._parser_limits import ParserLimits, read_stream_limited
 
 # Try loading optional (but in this case, required) dependencies
 # Save reporting of any exceptions for later
@@ -63,9 +64,11 @@ class PlainTextConverter(DocumentConverter):
         stream_info: StreamInfo,
         **kwargs: Any,  # Options to pass to the converter
     ) -> DocumentConverterResult:
+        limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
+        content = read_stream_limited(file_stream, limits.max_input_bytes)
         if stream_info.charset:
-            text_content = file_stream.read().decode(stream_info.charset)
+            text_content = content.decode(stream_info.charset)
         else:
-            text_content = str(from_bytes(file_stream.read()).best())
+            text_content = str(from_bytes(content).best())
 
         return DocumentConverterResult(markdown=text_content)

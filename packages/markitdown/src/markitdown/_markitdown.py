@@ -5,6 +5,7 @@ import sys
 import shutil
 import traceback
 import io
+import zipfile
 from dataclasses import dataclass
 from importlib.metadata import entry_points
 from typing import Any, List, Dict, Optional, Union, BinaryIO
@@ -18,6 +19,12 @@ import codecs
 
 from ._stream_info import StreamInfo
 from ._uri_utils import parse_data_uri, file_uri_to_path
+from ._archive_utils import ArchiveBudget, ArchiveLimits, validate_zip
+from ._parser_limits import (
+    ParserLimits,
+    ensure_output_limit,
+    read_stream_limited,
+)
 
 from .converters import (
     PlainTextConverter,
@@ -45,6 +52,8 @@ from .converters import (
 from ._base_converter import DocumentConverter, DocumentConverterResult
 
 from ._exceptions import (
+    ArchiveLimitExceeded,
+    ResourceLimitExceeded,
     FileConversionException,
     UnsupportedFormatException,
     FailedConversionAttempt,
@@ -119,6 +128,14 @@ class MarkItDown:
             self._requests_session = requests_session
 
         self._magika = magika.Magika()
+        self._archive_limits = kwargs.get("archive_limits") or ArchiveLimits.from_env()
+        self._parser_limits = kwargs.get("parser_limits") or ParserLimits.from_env()
+        enable_audio_transcription = kwargs.get("enable_audio_transcription")
+        if enable_audio_transcription is None:
+            enable_audio_transcription = os.getenv(
+                "MARKITDOWN_ENABLE_AUDIO_TRANSCRIPTION", "false"
+            ).strip().lower() in ("true", "1", "yes", "on")
+        self._audio_transcription_enabled = bool(enable_audio_transcription)
 
         # TODO - remove these (see enable_builtins)
         self._llm_client: Any = None
@@ -196,7 +213,11 @@ class MarkItDown:
             self.register_converter(XlsxConverter())
             self.register_converter(XlsConverter())
             self.register_converter(PptxConverter())
-            self.register_converter(AudioConverter())
+            self.register_converter(
+                AudioConverter(
+                    enable_transcription=self._audio_transcription_enabled
+                )
+            )
             self.register_converter(ImageConverter())
             self.register_converter(IpynbConverter())
             self.register_converter(PdfConverter())
@@ -353,6 +374,9 @@ class MarkItDown:
             # Deprecated -- use stream_info
             base_guess = base_guess.copy_and_update(url=url)
 
+        if os.path.getsize(path) > self._parser_limits.max_input_bytes:
+            raise ResourceLimitExceeded("输入文件超过大小限制")
+
         with open(path, "rb") as fh:
             guesses = self._get_stream_info_guesses(
                 file_stream=fh, base_guess=base_guess
@@ -389,16 +413,19 @@ class MarkItDown:
                 assert base_guess is not None  # for mypy
                 base_guess = base_guess.copy_and_update(url=url)
 
-        # Check if we have a seekable stream. If not, load the entire stream into memory.
+        # Check if we have a seekable stream. Non-seekable inputs are buffered
+        # with a hard byte limit so a malicious stream cannot exhaust memory.
         if not stream.seekable():
-            buffer = io.BytesIO()
-            while True:
-                chunk = stream.read(4096)
-                if not chunk:
-                    break
-                buffer.write(chunk)
-            buffer.seek(0)
-            stream = buffer
+            stream = io.BytesIO(
+                read_stream_limited(stream, self._parser_limits.max_input_bytes)
+            )
+        else:
+            current = stream.tell()
+            stream.seek(0, os.SEEK_END)
+            size = stream.tell()
+            stream.seek(current)
+            if size - current > self._parser_limits.max_input_bytes:
+                raise ResourceLimitExceeded("输入流超过大小限制")
 
         # Add guesses based on stream content
         guesses = self._get_stream_info_guesses(
@@ -454,7 +481,11 @@ class MarkItDown:
             )
         # Data URIs
         elif uri.startswith("data:"):
+            if len(uri) > self._parser_limits.max_input_bytes * 2:
+                raise ResourceLimitExceeded("Data URI 超过大小限制")
             mimetype, attributes, data = parse_data_uri(uri)
+            if len(data) > self._parser_limits.max_input_bytes:
+                raise ResourceLimitExceeded("Data URI 超过大小限制")
 
             base_guess = StreamInfo(
                 mimetype=mimetype,
@@ -472,7 +503,7 @@ class MarkItDown:
             )
         # HTTP/HTTPS URIs
         elif uri.startswith("http:") or uri.startswith("https:"):
-            response = self._requests_session.get(uri, stream=True)
+            response = self._requests_session.get(uri, stream=True, timeout=(10, 30))
             response.raise_for_status()
             return self.convert_response(
                 response,
@@ -546,10 +577,13 @@ class MarkItDown:
             # Deprecated -- use stream_info
             base_guess = base_guess.copy_and_update(url=url)
 
-        # Read into BytesIO
-        buffer = io.BytesIO()
-        for chunk in response.iter_content(chunk_size=512):
-            buffer.write(chunk)
+        # Read into BytesIO with the same hard limit as local/stream inputs.
+        content = bytearray()
+        for chunk in response.iter_content(chunk_size=64 * 1024):
+            if len(content) + len(chunk) > self._parser_limits.max_input_bytes:
+                raise ResourceLimitExceeded("输入响应超过大小限制")
+            content.extend(chunk)
+        buffer = io.BytesIO(bytes(content))
         buffer.seek(0)
 
         # Convert
@@ -574,6 +608,20 @@ class MarkItDown:
         # Remember the initial stream position so that we can return to it
         cur_pos = file_stream.tell()
 
+        archive_budget = kwargs.get("_archive_budget")
+        if archive_budget is None:
+            archive_budget = ArchiveBudget(self._archive_limits)
+        archive_depth = kwargs.get("_archive_depth", 0)
+        parser_limits = kwargs.get("_parser_limits") or self._parser_limits
+
+        # Validate every ZIP-based container (ZIP/EPUB/DOCX/XLSX/PPTX) before
+        # any converter or third-party parser is allowed to decompress it.
+        if zipfile.is_zipfile(file_stream):
+            file_stream.seek(cur_pos)
+            with zipfile.ZipFile(file_stream, "r") as archive:
+                validate_zip(archive, archive_budget, archive_depth)
+        file_stream.seek(cur_pos)
+
         for stream_info in stream_info_guesses + [StreamInfo()]:
             for converter_registration in sorted_registrations:
                 converter = converter_registration.converter
@@ -583,6 +631,9 @@ class MarkItDown:
                 ), "File stream position should NOT change between guess iterations"
 
                 _kwargs = {k: v for k, v in kwargs.items()}
+                _kwargs["_archive_budget"] = archive_budget
+                _kwargs["_archive_depth"] = archive_depth
+                _kwargs["_parser_limits"] = parser_limits
 
                 # Copy any additional global options
                 if "llm_client" not in _kwargs and self._llm_client is not None:
@@ -627,6 +678,8 @@ class MarkItDown:
                 if _accepts:
                     try:
                         res = converter.convert(file_stream, stream_info, **_kwargs)
+                    except (ArchiveLimitExceeded, ResourceLimitExceeded):
+                        raise
                     except Exception:
                         failed_attempts.append(
                             FailedConversionAttempt(
@@ -637,6 +690,7 @@ class MarkItDown:
                         file_stream.seek(cur_pos)
 
                 if res is not None:
+                    ensure_output_limit(res.text_content, parser_limits.max_output_bytes)
                     # Normalize the content
                     res.text_content = "\n".join(
                         [line.rstrip() for line in re.split(r"\r?\n", res.text_content)]

@@ -5,7 +5,12 @@ from typing import BinaryIO, Any
 
 from .._base_converter import DocumentConverter, DocumentConverterResult
 from .._stream_info import StreamInfo
-from .._exceptions import MissingDependencyException, MISSING_DEPENDENCY_MESSAGE
+from .._exceptions import (
+    MissingDependencyException,
+    MISSING_DEPENDENCY_MESSAGE,
+    ResourceLimitExceeded,
+)
+from .._parser_limits import ParserLimits, read_stream_limited
 
 # Pattern for MasterFormat-style partial numbering (e.g., ".1", ".2", ".10")
 PARTIAL_NUMBERING_PATTERN = re.compile(r"^\.\d+$")
@@ -535,9 +540,12 @@ class PdfConverter(DocumentConverter):
             )  # type: ignore[union-attr]
 
         assert isinstance(file_stream, io.IOBase)
+        limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
 
-        # Read file stream into BytesIO for compatibility with pdfplumber
-        pdf_bytes = io.BytesIO(file_stream.read())
+        # Read file stream into BytesIO for compatibility with pdfplumber.
+        pdf_bytes = io.BytesIO(
+            read_stream_limited(file_stream, limits.max_input_bytes)
+        )
 
         try:
             # Single pass: check every page for form-style content.
@@ -550,6 +558,8 @@ class PdfConverter(DocumentConverter):
             plain_page_indices: list[int] = []
 
             with pdfplumber.open(pdf_bytes) as pdf:
+                if len(pdf.pages) > limits.max_pdf_pages:
+                    raise ResourceLimitExceeded("PDF 页数超过限制")
                 for page_idx, page in enumerate(pdf.pages):
                     page_content = _extract_form_content_from_words(page)
 
@@ -569,19 +579,27 @@ class PdfConverter(DocumentConverter):
             # the whole document (better text spacing for prose).
             if form_page_count == 0:
                 pdf_bytes.seek(0)
-                markdown = pdfminer.high_level.extract_text(pdf_bytes)
+                markdown = pdfminer.high_level.extract_text(
+                    pdf_bytes, maxpages=limits.max_pdf_pages
+                )
             else:
                 markdown = "\n\n".join(markdown_chunks).strip()
 
+        except ResourceLimitExceeded:
+            raise
         except Exception:
             # Fallback if pdfplumber fails
             pdf_bytes.seek(0)
-            markdown = pdfminer.high_level.extract_text(pdf_bytes)
+            markdown = pdfminer.high_level.extract_text(
+                pdf_bytes, maxpages=limits.max_pdf_pages
+            )
 
         # Fallback if still empty
         if not markdown:
             pdf_bytes.seek(0)
-            markdown = pdfminer.high_level.extract_text(pdf_bytes)
+            markdown = pdfminer.high_level.extract_text(
+                pdf_bytes, maxpages=limits.max_pdf_pages
+            )
 
         # Post-process to merge MasterFormat-style partial numbering with following text
         markdown = _merge_partial_numbering_lines(markdown)

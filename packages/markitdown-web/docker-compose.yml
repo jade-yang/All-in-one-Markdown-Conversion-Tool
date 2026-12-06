@@ -1,3 +1,11 @@
+name: markitdown-web
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   frontend:
     build:
@@ -9,28 +17,178 @@ services:
       backend:
         condition: service_healthy
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:mode=0777
+      - /var/run:mode=0777
+      - /tmp:mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *default-logging
     networks:
-      - mid-network
+      mid-network:
+        ipv4_address: 10.89.0.10
 
   backend:
     build:
       context: ../..
       dockerfile: packages/markitdown-web/backend/Dockerfile
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-date-header", "--ws-max-size", "4096"]
+    depends_on:
+      conversion-worker:
+        condition: service_healthy
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 2g
+    cpus: 2.0
+    stop_grace_period: 30s
+    logging: *default-logging
     environment:
       - STORAGE_DIR=/app/storage
+      - HOME=/tmp
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-50}
+      - MAX_URL_RESPONSE_MB=${MAX_URL_RESPONSE_MB:-50}
+      - UPLOAD_CHUNK_SIZE=${UPLOAD_CHUNK_SIZE:-1048576}
+      - CONVERSION_TIMEOUT_SECONDS=${CONVERSION_TIMEOUT_SECONDS:-300}
+      - CONVERSION_OUTPUT_MAX_MB=${CONVERSION_OUTPUT_MAX_MB:-100}
+      - CONVERSION_WORKER_URL=${CONVERSION_WORKER_URL:-http://conversion-worker:8001}
+      - CONVERSION_WORKER_SECRET=${CONVERSION_WORKER_SECRET:?Set CONVERSION_WORKER_SECRET in .env}
+      - CONVERSION_WORKER_TIMEOUT_SECONDS=${CONVERSION_WORKER_TIMEOUT_SECONDS:-330}
       - RESULT_TTL_HOURS=${RESULT_TTL_HOURS:-24}
+      - CLEANUP_INTERVAL_SECONDS=${CLEANUP_INTERVAL_SECONDS:-3600}
+      - RESULT_SLICE_MAX_CHARS=${RESULT_SLICE_MAX_CHARS:-1000000}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
+      - WS_ALLOWED_ORIGINS=${WS_ALLOWED_ORIGINS:-https://markdown.906100.xyz,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080,http://localhost:9090,http://127.0.0.1:9090}
+      - DOCS_ENABLED=${DOCS_ENABLED:-false}
+      - REGISTRATION_ENABLED=${REGISTRATION_ENABLED:-true}
+      - AUTH_SESSION_TTL_DAYS=${AUTH_SESSION_TTL_DAYS:-30}
+      - RATE_LOG_RETENTION_DAYS=${RATE_LOG_RETENTION_DAYS:-7}
+      - RATE_LOG_MAX_ROWS=${RATE_LOG_MAX_ROWS:-100000}
+      - WS_MAX_CONNECTIONS_PER_OWNER=${WS_MAX_CONNECTIONS_PER_OWNER:-5}
+      - WS_MAX_CONNECTIONS_PER_IP=${WS_MAX_CONNECTIONS_PER_IP:-20}
+      - WS_MAX_MESSAGE_BYTES=${WS_MAX_MESSAGE_BYTES:-4096}
+      - WS_IDLE_TIMEOUT_SECONDS=${WS_IDLE_TIMEOUT_SECONDS:-90}
+      - WS_SEND_TIMEOUT_SECONDS=${WS_SEND_TIMEOUT_SECONDS:-5}
       - LLM_ENABLED=${LLM_ENABLED:-false}
+      - MARKITDOWN_ALLOW_CLOUD_AI=${MARKITDOWN_ALLOW_CLOUD_AI:-false}
+      - MARKITDOWN_ENABLE_AUDIO_TRANSCRIPTION=${MARKITDOWN_ENABLE_AUDIO_TRANSCRIPTION:-false}
+      - MARKITDOWN_MAX_INPUT_MB=${MARKITDOWN_MAX_INPUT_MB:-100}
+      - MARKITDOWN_MAX_OUTPUT_MB=${MARKITDOWN_MAX_OUTPUT_MB:-100}
+      - MARKITDOWN_MAX_HTML_MB=${MARKITDOWN_MAX_HTML_MB:-20}
+      - MARKITDOWN_MAX_XML_MB=${MARKITDOWN_MAX_XML_MB:-20}
+      - MARKITDOWN_MAX_JSON_MB=${MARKITDOWN_MAX_JSON_MB:-20}
+      - MARKITDOWN_MAX_CSV_MB=${MARKITDOWN_MAX_CSV_MB:-20}
+      - MARKITDOWN_MAX_CSV_ROWS=${MARKITDOWN_MAX_CSV_ROWS:-100000}
+      - MARKITDOWN_MAX_CSV_COLUMNS=${MARKITDOWN_MAX_CSV_COLUMNS:-1000}
+      - MARKITDOWN_MAX_PDF_PAGES=${MARKITDOWN_MAX_PDF_PAGES:-5000}
+      - MARKITDOWN_MAX_FEED_ENTRIES=${MARKITDOWN_MAX_FEED_ENTRIES:-100000}
+      - MARKITDOWN_MAX_NOTEBOOK_CELLS=${MARKITDOWN_MAX_NOTEBOOK_CELLS:-100000}
+      - MARKITDOWN_MAX_ARCHIVE_ENTRIES=${MARKITDOWN_MAX_ARCHIVE_ENTRIES:-5000}
+      - MARKITDOWN_MAX_ARCHIVE_UNCOMPRESSED_MB=${MARKITDOWN_MAX_ARCHIVE_UNCOMPRESSED_MB:-256}
+      - MARKITDOWN_MAX_ARCHIVE_ENTRY_MB=${MARKITDOWN_MAX_ARCHIVE_ENTRY_MB:-64}
+      - MARKITDOWN_MAX_ARCHIVE_COMPRESSION_RATIO=${MARKITDOWN_MAX_ARCHIVE_COMPRESSION_RATIO:-200}
+      - MARKITDOWN_MAX_ARCHIVE_DEPTH=${MARKITDOWN_MAX_ARCHIVE_DEPTH:-5}
       - EXIFTOOL_PATH=${EXIFTOOL_PATH:-/usr/bin/exiftool}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-10.89.0.10}
     volumes:
       - mid_storage:/app/storage
     restart: unless-stopped
     networks:
       - mid-network
+      - sandbox-network
+
+  conversion-worker:
+    build:
+      context: ../..
+      dockerfile: packages/markitdown-web/backend/Dockerfile
+    command: ["uvicorn", "app.services.conversion_worker_server:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log", "--no-date-header"]
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 2g
+    cpus: 2.0
+    stop_grace_period: 30s
+    logging: *default-logging
+    environment:
+      - STORAGE_DIR=/app/storage
+      - HOME=/tmp
+      - CONVERSION_WORKER_SECRET=${CONVERSION_WORKER_SECRET:?Set CONVERSION_WORKER_SECRET in .env}
+      - WORKER_MAX_CONCURRENCY=${WORKER_MAX_CONCURRENCY:-2}
+      - CONVERSION_TIMEOUT_SECONDS=${CONVERSION_TIMEOUT_SECONDS:-300}
+      - CONVERSION_OUTPUT_MAX_MB=${CONVERSION_OUTPUT_MAX_MB:-100}
+      - LLM_ENABLED=${LLM_ENABLED:-false}
+      - MARKITDOWN_ALLOW_CLOUD_AI=${MARKITDOWN_ALLOW_CLOUD_AI:-false}
+      - MARKITDOWN_ENABLE_AUDIO_TRANSCRIPTION=${MARKITDOWN_ENABLE_AUDIO_TRANSCRIPTION:-false}
+      - MARKITDOWN_MAX_INPUT_MB=${MARKITDOWN_MAX_INPUT_MB:-100}
+      - MARKITDOWN_MAX_OUTPUT_MB=${MARKITDOWN_MAX_OUTPUT_MB:-100}
+      - MARKITDOWN_MAX_HTML_MB=${MARKITDOWN_MAX_HTML_MB:-20}
+      - MARKITDOWN_MAX_XML_MB=${MARKITDOWN_MAX_XML_MB:-20}
+      - MARKITDOWN_MAX_JSON_MB=${MARKITDOWN_MAX_JSON_MB:-20}
+      - MARKITDOWN_MAX_CSV_MB=${MARKITDOWN_MAX_CSV_MB:-20}
+      - MARKITDOWN_MAX_CSV_ROWS=${MARKITDOWN_MAX_CSV_ROWS:-100000}
+      - MARKITDOWN_MAX_CSV_COLUMNS=${MARKITDOWN_MAX_CSV_COLUMNS:-1000}
+      - MARKITDOWN_MAX_PDF_PAGES=${MARKITDOWN_MAX_PDF_PAGES:-5000}
+      - MARKITDOWN_MAX_FEED_ENTRIES=${MARKITDOWN_MAX_FEED_ENTRIES:-100000}
+      - MARKITDOWN_MAX_NOTEBOOK_CELLS=${MARKITDOWN_MAX_NOTEBOOK_CELLS:-100000}
+      - MARKITDOWN_MAX_ARCHIVE_ENTRIES=${MARKITDOWN_MAX_ARCHIVE_ENTRIES:-5000}
+      - MARKITDOWN_MAX_ARCHIVE_UNCOMPRESSED_MB=${MARKITDOWN_MAX_ARCHIVE_UNCOMPRESSED_MB:-256}
+      - MARKITDOWN_MAX_ARCHIVE_ENTRY_MB=${MARKITDOWN_MAX_ARCHIVE_ENTRY_MB:-64}
+      - MARKITDOWN_MAX_ARCHIVE_COMPRESSION_RATIO=${MARKITDOWN_MAX_ARCHIVE_COMPRESSION_RATIO:-200}
+      - MARKITDOWN_MAX_ARCHIVE_DEPTH=${MARKITDOWN_MAX_ARCHIVE_DEPTH:-5}
+      - EXIFTOOL_PATH=${EXIFTOOL_PATH:-/usr/bin/exiftool}
+    volumes:
+      - type: volume
+        source: mid_storage
+        target: /app/storage/uploads
+        read_only: true
+        volume:
+          subpath: uploads
+      - type: volume
+        source: mid_storage
+        target: /app/storage/results
+        volume:
+          subpath: results
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/internal/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - sandbox-network
 
 networks:
   mid-network:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 10.89.0.0/24
+  sandbox-network:
+    driver: bridge
+    internal: true
 
 volumes:
   mid_storage:

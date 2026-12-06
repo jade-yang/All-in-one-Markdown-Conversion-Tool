@@ -4,6 +4,7 @@ from typing import Any, BinaryIO
 
 from .._base_converter import DocumentConverter, DocumentConverterResult
 from .._stream_info import StreamInfo
+from .._parser_limits import ParserLimits, read_stream_limited
 from ._markdownify import _CustomMarkdownify
 
 ACCEPTED_MIME_TYPE_PREFIXES = [
@@ -54,9 +55,11 @@ class WikipediaConverter(DocumentConverter):
         stream_info: StreamInfo,
         **kwargs: Any,  # Options to pass to the converter
     ) -> DocumentConverterResult:
-        # Parse the stream
+        # Parse only a bounded HTML byte window.
+        limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
+        content = read_stream_limited(file_stream, limits.max_html_bytes)
         encoding = "utf-8" if stream_info.charset is None else stream_info.charset
-        soup = bs4.BeautifulSoup(file_stream, "html.parser", from_encoding=encoding)
+        soup = bs4.BeautifulSoup(content, "html.parser", from_encoding=encoding)
 
         # Remove javascript and style blocks
         for script in soup(["script", "style"]):

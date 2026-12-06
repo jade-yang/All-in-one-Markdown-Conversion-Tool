@@ -1,11 +1,14 @@
 # markitdown CLI — 官方容器镜像
 # 升级：python:3.13-slim-bullseye (Debian 11) → python:3.13-slim-bookworm (Debian 12)
-FROM python:3.13-slim-bookworm
+FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
 
 # 环境变量：禁用字节码缓存 + 无缓冲输出（容器日志即时可见）
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PIP_INDEX_URL=https://pypi.org/simple \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    MARKITDOWN_ALLOW_CLOUD_AI=false \
     EXIFTOOL_PATH=/usr/bin/exiftool \
     FFMPEG_PATH=/usr/bin/ffmpeg
 
@@ -25,10 +28,13 @@ RUN if [ "$INSTALL_GIT" = "true" ]; then \
 WORKDIR /app
 COPY . /app
 
-# 安装核心库（含全部可选依赖）+ 示例插件
-RUN pip --no-cache-dir install \
-    "/app/packages/markitdown[all]" \
-    /app/packages/markitdown-sample-plugin
+# 安装锁定且带哈希校验的运行时依赖，再以 --no-deps 安装本地包。
+RUN pip --no-cache-dir install --require-hashes \
+    -r /app/packages/markitdown/requirements.lock \
+    && pip --no-cache-dir install --no-deps \
+    /app/packages/markitdown /app/packages/markitdown-sample-plugin \
+    && pip --no-cache-dir install --require-hashes \
+    -r /app/packages/markitdown-sample-plugin/requirements.lock
 
 # 以非 root 用户运行（容器安全最佳实践）
 ARG USERID=nobody

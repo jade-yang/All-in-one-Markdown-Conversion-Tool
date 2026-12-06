@@ -5,6 +5,7 @@ from bs4 import BeautifulSoup
 
 from .._base_converter import DocumentConverter, DocumentConverterResult
 from .._stream_info import StreamInfo
+from .._parser_limits import ParserLimits, read_stream_limited
 from ._markdownify import _CustomMarkdownify
 
 ACCEPTED_MIME_TYPE_PREFIXES = [
@@ -49,9 +50,12 @@ class HtmlConverter(DocumentConverter):
         # strict=True raises RecursionError instead of falling back to plain text.
         strict: bool = kwargs.pop("strict", False)
 
-        # Parse the stream
+        # Parse only a bounded byte window; HTML DOM construction can amplify
+        # the input size substantially.
+        limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
+        content = read_stream_limited(file_stream, limits.max_html_bytes)
         encoding = "utf-8" if stream_info.charset is None else stream_info.charset
-        soup = BeautifulSoup(file_stream, "html.parser", from_encoding=encoding)
+        soup = BeautifulSoup(content, "html.parser", from_encoding=encoding)
 
         # Remove javascript and style blocks
         for script in soup(["script", "style"]):

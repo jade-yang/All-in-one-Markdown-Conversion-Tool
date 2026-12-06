@@ -28,9 +28,11 @@ export function ResultPage() {
   // Paginated content state — only a bounded slice is ever in memory/DOM.
   const [content, setContent] = useState('');
   const [contentOffset, setContentOffset] = useState(0);
+  const [contentByteOffset, setContentByteOffset] = useState(0);
   const [totalChars, setTotalChars] = useState(0);
   const [loadingContent, setLoadingContent] = useState(false);
   const loadingContentRef = useRef(false);
+  const contentLengthRef = useRef(0);
   const pollRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const fetchSlice = useCallback(async (offset: number, append: boolean) => {
@@ -40,7 +42,9 @@ export function ResultPage() {
     try {
       const slice = await getContentSlice(taskId, offset, PAGE_SIZE);
       setTotalChars(slice.total);
-      setContentOffset(offset + slice.content.length);
+      setContentByteOffset(slice.next_offset);
+      contentLengthRef.current = (append ? contentLengthRef.current : 0) + slice.content.length;
+      setContentOffset(contentLengthRef.current);
       setContent(prev => (append ? prev + slice.content : slice.content));
     } catch {
       // Keep whatever was already loaded; the UI offers a retry button.
@@ -100,8 +104,8 @@ export function ResultPage() {
   const loadMore = useCallback(() => {
     if (contentOffset >= totalChars) return;
     if (content.length >= MAX_DISPLAY_CHARS) return;
-    fetchSlice(contentOffset, true);
-  }, [contentOffset, totalChars, content.length, fetchSlice]);
+    fetchSlice(contentByteOffset, true);
+  }, [contentByteOffset, contentOffset, totalChars, content.length, fetchSlice]);
 
   const handleDownload = async () => {
     if (!taskId) return;

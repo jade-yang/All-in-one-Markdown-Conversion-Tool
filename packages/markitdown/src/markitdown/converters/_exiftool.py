@@ -24,6 +24,7 @@ def exiftool_metadata(
             capture_output=True,
             text=True,
             check=True,
+            timeout=10,
         ).stdout.strip()
         version = _parse_version(version_output)
         min_version = (12, 24)
@@ -43,6 +44,7 @@ def exiftool_metadata(
             input=file_stream.read(),
             capture_output=True,
             text=False,
+            timeout=30,
         ).stdout
 
         return json.loads(

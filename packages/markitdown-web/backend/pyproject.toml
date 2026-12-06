@@ -8,14 +8,17 @@ dependencies = [
     "uvicorn[standard]>=0.34.0",
     "python-multipart>=0.0.18",
     "aiosqlite>=0.20.0",
+    "httpx>=0.28.0",
     "markitdown>=0.1.6",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
-    "httpx>=0.28.0",
 ]
+
+[tool.uv.sources]
+markitdown = { path = "../../markitdown", editable = true }
 
 [build-system]
 requires = ["hatchling"]

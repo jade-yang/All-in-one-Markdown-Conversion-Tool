@@ -6,7 +6,12 @@ from typing import BinaryIO, Any, TYPE_CHECKING
 
 from .._base_converter import DocumentConverter, DocumentConverterResult
 from .._stream_info import StreamInfo
-from .._exceptions import UnsupportedFormatException, FileConversionException
+from .._exceptions import (
+    UnsupportedFormatException,
+    FileConversionException,
+    ResourceLimitExceeded,
+)
+from .._archive_utils import ArchiveBudget, ArchiveLimits, read_zip_member, validate_zip
 
 # Break otherwise circular import for type hinting
 if TYPE_CHECKING:
@@ -93,10 +98,24 @@ class ZipConverter(DocumentConverter):
         file_path = stream_info.url or stream_info.local_path or stream_info.filename
         md_content = f"Content from the zip file `{file_path}`:\n\n"
 
+        budget = kwargs.get("_archive_budget")
+        depth = kwargs.get("_archive_depth", 0)
+        max_entry_bytes = (
+            budget.limits.max_entry_bytes if budget is not None else 64 * 1024 * 1024
+        )
+
         with zipfile.ZipFile(file_stream, "r") as zipObj:
-            for name in zipObj.namelist():
+            if budget is None:
+                budget = ArchiveBudget(ArchiveLimits.from_env())
+                validate_zip(zipObj, budget, depth)
+            for info in zipObj.infolist():
+                if info.is_dir():
+                    continue
+                name = info.filename
                 try:
-                    z_file_stream = io.BytesIO(zipObj.read(name))
+                    z_file_stream = io.BytesIO(
+                        read_zip_member(zipObj, info, max_entry_bytes)
+                    )
                     z_file_stream_info = StreamInfo(
                         extension=os.path.splitext(name)[1],
                         filename=os.path.basename(name),
@@ -104,6 +123,8 @@ class ZipConverter(DocumentConverter):
                     result = self._markitdown.convert_stream(
                         stream=z_file_stream,
                         stream_info=z_file_stream_info,
+                        _archive_budget=budget,
+                        _archive_depth=depth + 1,
                     )
                     if result is not None:
                         md_content += f"## File: {name}\n\n"
@@ -112,5 +133,7 @@ class ZipConverter(DocumentConverter):
                     pass
                 except FileConversionException:
                     pass
+                except ResourceLimitExceeded:
+                    raise
 
         return DocumentConverterResult(markdown=md_content.strip())

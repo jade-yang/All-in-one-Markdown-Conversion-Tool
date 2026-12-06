@@ -1,3 +1,5 @@
+import io
+
 from defusedxml import minidom
 from xml.dom.minidom import Document, Element
 from typing import BinaryIO, Any, Union
@@ -6,6 +8,8 @@ from bs4 import BeautifulSoup
 from ._markdownify import _CustomMarkdownify
 from .._stream_info import StreamInfo
 from .._base_converter import DocumentConverter, DocumentConverterResult
+from .._exceptions import ResourceLimitExceeded
+from .._parser_limits import ParserLimits, read_stream_limited
 
 PRECISE_MIME_TYPE_PREFIXES = [
     "application/rss",
@@ -41,6 +45,7 @@ class RssConverter(DocumentConverter):
     ) -> bool:
         mimetype = (stream_info.mimetype or "").lower()
         extension = (stream_info.extension or "").lower()
+        limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
 
         # Check for precise mimetypes and file extensions
         if extension in PRECISE_FILE_EXTENSIONS:
@@ -52,20 +57,23 @@ class RssConverter(DocumentConverter):
 
         # Check for precise mimetypes and file extensions
         if extension in CANDIDATE_FILE_EXTENSIONS:
-            return self._check_xml(file_stream)
+            return self._check_xml(file_stream, limits)
 
         for prefix in CANDIDATE_MIME_TYPE_PREFIXES:
             if mimetype.startswith(prefix):
-                return self._check_xml(file_stream)
+                return self._check_xml(file_stream, limits)
 
         return False
 
-    def _check_xml(self, file_stream: BinaryIO) -> bool:
+    def _check_xml(self, file_stream: BinaryIO, limits: ParserLimits) -> bool:
         cur_pos = file_stream.tell()
         try:
-            doc = minidom.parse(file_stream)
+            content = read_stream_limited(file_stream, limits.max_xml_bytes)
+            doc = minidom.parse(io.BytesIO(content))
             return self._feed_type(doc) is not None
-        except BaseException as _:
+        except ResourceLimitExceeded:
+            raise
+        except BaseException:
             pass
         finally:
             file_stream.seek(cur_pos)
@@ -88,8 +96,15 @@ class RssConverter(DocumentConverter):
         **kwargs: Any,  # Options to pass to the converter
     ) -> DocumentConverterResult:
         self._kwargs = kwargs
-        doc = minidom.parse(file_stream)
+        limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
+        content = read_stream_limited(file_stream, limits.max_xml_bytes)
+        doc = minidom.parse(io.BytesIO(content))
         feed_type = self._feed_type(doc)
+        entry_count = len(
+            doc.getElementsByTagName("item" if feed_type == "rss" else "entry")
+        )
+        if entry_count > limits.max_feed_entries:
+            raise ResourceLimitExceeded("RSS/Atom 条目数超过限制")
 
         if feed_type == "rss":
             return self._parse_rss_type(doc)

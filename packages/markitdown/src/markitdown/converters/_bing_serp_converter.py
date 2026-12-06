@@ -7,6 +7,7 @@ from bs4 import BeautifulSoup
 
 from .._base_converter import DocumentConverter, DocumentConverterResult
 from .._stream_info import StreamInfo
+from .._parser_limits import ParserLimits, read_stream_limited
 from ._markdownify import _CustomMarkdownify
 
 ACCEPTED_MIME_TYPE_PREFIXES = [
@@ -66,9 +67,11 @@ class BingSerpConverter(DocumentConverter):
         parsed_params = parse_qs(urlparse(stream_info.url).query)
         query = parsed_params.get("q", [""])[0]
 
-        # Parse the stream
+        # Parse only a bounded HTML byte window.
+        limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
+        content = read_stream_limited(file_stream, limits.max_html_bytes)
         encoding = "utf-8" if stream_info.charset is None else stream_info.charset
-        soup = BeautifulSoup(file_stream, "html.parser", from_encoding=encoding)
+        soup = BeautifulSoup(content, "html.parser", from_encoding=encoding)
 
         # Clean up some formatting
         for tptt in soup.find_all(class_="tptt"):

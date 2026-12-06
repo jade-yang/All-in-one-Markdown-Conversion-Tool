@@ -1,3 +1,4 @@
+import io
 import os
 import zipfile
 from defusedxml import minidom
@@ -8,6 +9,13 @@ from typing import BinaryIO, Any, Dict, List
 from ._html_converter import HtmlConverter
 from .._base_converter import DocumentConverterResult
 from .._stream_info import StreamInfo
+from .._parser_limits import ParserLimits
+from .._archive_utils import (
+    ArchiveBudget,
+    ArchiveLimits,
+    read_zip_member,
+    validate_zip,
+)
 
 ACCEPTED_MIME_TYPE_PREFIXES = [
     "application/epub",
@@ -56,17 +64,29 @@ class EpubConverter(HtmlConverter):
         stream_info: StreamInfo,
         **kwargs: Any,  # Options to pass to the converter
     ) -> DocumentConverterResult:
+        budget = kwargs.get("_archive_budget")
+        parser_limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
+        max_entry_bytes = (
+            budget.limits.max_entry_bytes if budget is not None else 64 * 1024 * 1024
+        )
         with zipfile.ZipFile(file_stream, "r") as z:
+            if budget is None:
+                budget = ArchiveBudget(ArchiveLimits.from_env())
+                validate_zip(z, budget, kwargs.get("_archive_depth", 0))
             # Extracts metadata (title, authors, language, publisher, date, description, cover) from an EPUB file."""
 
             # Locate content.opf
-            container_dom = minidom.parse(z.open("META-INF/container.xml"))
+            container_bytes = read_zip_member(
+                z, z.getinfo("META-INF/container.xml"), max_entry_bytes
+            )
+            container_dom = minidom.parse(io.BytesIO(container_bytes))
             opf_path = container_dom.getElementsByTagName("rootfile")[0].getAttribute(
                 "full-path"
             )
 
             # Parse content.opf
-            opf_dom = minidom.parse(z.open(opf_path))
+            opf_bytes = read_zip_member(z, z.getinfo(opf_path), max_entry_bytes)
+            opf_dom = minidom.parse(io.BytesIO(opf_bytes))
             metadata: Dict[str, Any] = {
                 "title": self._get_text_from_node(opf_dom, "dc:title"),
                 "authors": self._get_all_texts_from_nodes(opf_dom, "dc:creator"),
@@ -101,19 +121,20 @@ class EpubConverter(HtmlConverter):
             markdown_content: List[str] = []
             for file in spine:
                 if file in z.namelist():
-                    with z.open(file) as f:
-                        filename = os.path.basename(file)
-                        extension = os.path.splitext(filename)[1].lower()
-                        mimetype = MIME_TYPE_MAPPING.get(extension)
-                        converted_content = self._html_converter.convert(
-                            f,
-                            StreamInfo(
-                                mimetype=mimetype,
-                                extension=extension,
-                                filename=filename,
-                            ),
-                        )
-                        markdown_content.append(converted_content.markdown.strip())
+                    content = read_zip_member(z, z.getinfo(file), max_entry_bytes)
+                    filename = os.path.basename(file)
+                    extension = os.path.splitext(filename)[1].lower()
+                    mimetype = MIME_TYPE_MAPPING.get(extension)
+                    converted_content = self._html_converter.convert(
+                        io.BytesIO(content),
+                        StreamInfo(
+                            mimetype=mimetype,
+                            extension=extension,
+                            filename=filename,
+                        ),
+                        _parser_limits=parser_limits,
+                    )
+                    markdown_content.append(converted_content.markdown.strip())
 
             # Format and add the metadata
             metadata_markdown = []
