@@ -16,7 +16,7 @@ services:
       context: ./packages/markitdown-web/frontend
       dockerfile: Dockerfile
     ports:
-      - "${PORT:-9090}:80"
+      - "127.0.0.1:${PORT:-9090}:80"
     depends_on:
       backend:
         condition: service_healthy
