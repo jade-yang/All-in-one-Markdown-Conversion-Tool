@@ -220,6 +220,63 @@ def delete_expired_tasks(cutoff_iso: str) -> list[str]:
         conn.close()
 
 
+def expire_stale_tasks(cutoff_iso: str, now_iso: str) -> list[str]:
+    """Fail non-terminal tasks created before cutoff; return their ids.
+
+    A conversion normally finishes within CONVERSION_TIMEOUT_SECONDS, so a
+    task still non-terminal many times that long afterwards is stuck (e.g.
+    its worker died) and would never be reaped by delete_expired_tasks,
+    which only considers terminal rows.
+    """
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute(
+            "SELECT task_id FROM conversions "
+            "WHERE status NOT IN ('completed', 'failed') AND created_at < ?",
+            (cutoff_iso,),
+        ).fetchall()
+        task_ids = [row["task_id"] for row in rows]
+        if task_ids:
+            conn.executemany(
+                "UPDATE conversions SET status='failed', "
+                "error_message='Task expired: exceeded stale processing limit', "
+                "completed_at=? WHERE task_id=?",
+                [(now_iso, task_id) for task_id in task_ids],
+            )
+        conn.commit()
+        return task_ids
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def list_terminal_tasks_completed_before(cutoff_iso: str) -> list[str]:
+    """Terminal task ids completed before cutoff (for upload-file expiry)."""
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT task_id FROM conversions "
+            "WHERE status IN ('completed', 'failed') "
+            "AND COALESCE(completed_at, created_at) < ?",
+            (cutoff_iso,),
+        ).fetchall()
+        return [row["task_id"] for row in rows]
+    finally:
+        conn.close()
+
+
+def list_all_task_ids() -> set[str]:
+    """All task ids currently in the database (orphan-sweep reference set)."""
+    conn = get_db()
+    try:
+        return {row["task_id"] for row in conn.execute("SELECT task_id FROM conversions")}
+    finally:
+        conn.close()
+
+
 def get_dashboard_stats(tenant_id):
     conn = get_db()
     today = _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d")
