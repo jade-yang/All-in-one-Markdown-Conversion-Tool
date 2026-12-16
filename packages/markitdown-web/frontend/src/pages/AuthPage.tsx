@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowRight, FileText, Loader2, LockKeyhole, Mail, UserPlus } from 'lucide-react';
+import { ArrowRight, Loader2, LockKeyhole, Mail, UserPlus } from 'lucide-react';
 import { useAuth } from '../auth/useAuth';
+import { BrandLogo } from '../components/BrandLogo';
 import { LanguageToggle } from '../components/LanguageToggle';
 import { ThemeToggle } from '../components/ThemeToggle';
 
@@ -56,9 +57,7 @@ export function AuthPage() {
             <div className="absolute -left-24 -top-24 h-80 w-80 rounded-full bg-primary/30 blur-3xl" />
             <div className="absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-accent/20 blur-3xl" />
             <div className="relative flex items-center gap-3 text-lg font-bold">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl gradient-primary">
-                <FileText size={20} />
-              </div>
+              <BrandLogo size={40} className="rounded-xl" />
               MarkItDown
             </div>
             <div className="relative max-w-md">
@@ -78,9 +77,7 @@ export function AuthPage() {
           <section className="p-7 sm:p-10 lg:p-12">
             <div className="mb-8 flex items-center justify-between lg:hidden">
               <div className="flex items-center gap-2 font-bold text-gray-900 dark:text-gray-100">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl gradient-primary text-white">
-                  <FileText size={18} />
-                </div>
+                <BrandLogo size={36} className="rounded-xl" />
                 MarkItDown
               </div>
               <div className="flex items-center gap-1">

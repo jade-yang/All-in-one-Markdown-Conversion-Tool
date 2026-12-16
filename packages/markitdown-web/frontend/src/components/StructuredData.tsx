@@ -21,6 +21,8 @@ export function StructuredData({
     name,
     description,
     url,
+    logo: `${SITE_URL}/logo.webp`,
+    image: `${SITE_URL}/og-image.png`,
     applicationCategory: 'UtilityApplication',
     operatingSystem: 'Web',
     offers: {

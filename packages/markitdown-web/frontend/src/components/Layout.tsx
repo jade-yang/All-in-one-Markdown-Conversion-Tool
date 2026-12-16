@@ -6,6 +6,7 @@ import { LanguageToggle } from './LanguageToggle';
 import { ThemeToggle } from './ThemeToggle';
 import { HelpButton } from './HelpButton';
 import { UserMenu } from './UserMenu';
+import { BrandLogo } from './BrandLogo';
 
 export function Layout({ children, onHelpOpen }: { children: React.ReactNode; onHelpOpen: () => void }) {
   const { t } = useTranslation();
@@ -23,9 +24,10 @@ export function Layout({ children, onHelpOpen }: { children: React.ReactNode; on
       <header className="glass-strong sticky top-0 z-50">
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2.5 font-bold text-lg text-gray-900 dark:text-gray-100 group">
-            <div className="w-8 h-8 rounded-lg gradient-primary flex items-center justify-center transition-transform group-hover:scale-110 duration-200">
-              <FileText size={17} className="text-white" />
-            </div>
+            <BrandLogo
+              size={32}
+              className="rounded-lg transition-transform duration-200 group-hover:scale-110"
+            />
             <span className="bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
               MarkItDown
             </span>
