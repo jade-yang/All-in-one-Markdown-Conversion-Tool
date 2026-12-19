@@ -296,8 +296,8 @@ requires-dist = [
     { name = "lxml", marker = "extra == 'all'" },
     { name = "lxml", marker = "extra == 'docx'" },
     { name = "magika", specifier = "~=0.6.1" },
-    { name = "mammoth", marker = "extra == 'all'", specifier = "~=1.11.0" },
-    { name = "mammoth", marker = "extra == 'docx'", specifier = "~=1.11.0" },
+    { name = "mammoth", marker = "extra == 'all'", specifier = "~=1.13.0" },
+    { name = "mammoth", marker = "extra == 'docx'", specifier = "~=1.13.0" },
     { name = "markdownify" },
     { name = "olefile", marker = "extra == 'all'" },
     { name = "olefile", marker = "extra == 'outlook'" },
@@ -319,7 +319,7 @@ requires-dist = [
     { name = "speechrecognition", marker = "extra == 'audio-transcription'" },
     { name = "xlrd", marker = "extra == 'all'" },
     { name = "xlrd", marker = "extra == 'xls'" },
-    { name = "youtube-transcript-api", marker = "extra == 'all'", specifier = "~=1.0.0" },
+    { name = "youtube-transcript-api", marker = "extra == 'all'", specifier = "~=1.2.0" },
     { name = "youtube-transcript-api", marker = "extra == 'youtube-transcription'" },
 ]
 provides-extras = ["all", "audio-transcription", "az-content-understanding", "az-doc-intel", "docx", "outlook", "pdf", "pptx", "xls", "xlsx", "youtube-transcription"]
