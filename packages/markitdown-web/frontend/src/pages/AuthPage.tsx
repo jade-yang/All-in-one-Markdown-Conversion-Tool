@@ -20,12 +20,14 @@ export function AuthPage() {
   const [tenantName, setTenantName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const isRegister = mode === 'register';
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
+    setNotice(null);
     if (isRegister && password.length < 12) {
       setError(t('auth.passwordHint'));
       return;
@@ -34,6 +36,8 @@ export function AuthPage() {
     try {
       if (isRegister) {
         await register(email.trim(), password, displayName.trim(), tenantName.trim());
+        setMode('login');
+        setNotice(t('auth.registrationSubmitted'));
       } else {
         await login(email.trim(), password);
       }
@@ -47,6 +51,7 @@ export function AuthPage() {
   const switchMode = () => {
     setMode(isRegister ? 'login' : 'register');
     setError(null);
+    setNotice(null);
   };
 
   return (
@@ -172,6 +177,12 @@ export function AuthPage() {
                       className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-gray-900 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
                     />
                   </label>
+                )}
+
+                {notice && (
+                  <div role="status" className="rounded-xl border border-primary/20 bg-primary/10 px-3 py-2 text-sm text-primary">
+                    {notice}
+                  </div>
                 )}
 
                 {error && (

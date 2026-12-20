@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from ..config import REGISTRATION_ENABLED
 from ..db import auth as auth_db
 from ..security import (
+    DUMMY_PASSWORD_HASH,
     AuthContext,
     clear_session_cookie,
     get_client_ip,
@@ -105,8 +106,14 @@ def _rate_limited(exc: AuthRateLimited) -> HTTPException:
     )
 
 
-@router.post("/register", status_code=201)
-async def register(body: RegisterRequest, response: Response, request: Request):
+_REGISTRATION_ACCEPTED = (
+    "If the address is not already registered, the account has been created. "
+    "Please sign in."
+)
+
+
+@router.post("/register", status_code=202)
+async def register(body: RegisterRequest, request: Request):
     if not REGISTRATION_ENABLED:
         raise HTTPException(status_code=403, detail="Registration is disabled")
     try:
@@ -117,24 +124,20 @@ async def register(body: RegisterRequest, response: Response, request: Request):
     display_name = body.display_name.strip()
     if not display_name:
         raise HTTPException(status_code=422, detail="Display name is required")
+    # Hash unconditionally before the existence check so registering a known or
+    # unknown address takes the same scrypt time and returns the same response.
     password_hash = await hash_password_async(body.password)
     try:
-        identity = auth_db.create_user_with_tenant(
+        auth_db.create_user_with_tenant(
             email=email,
             display_name=display_name,
             password_hash=password_hash,
             tenant_name=(body.tenant_name or "").strip() or None,
         )
     except ValueError as exc:
-        if str(exc) == "EMAIL_EXISTS":
-            raise HTTPException(
-                status_code=409, detail="Email already registered"
-            ) from exc
-        raise
-    _revoke_presented_session(request)
-    token, context = _create_login_session(identity["user_id"], identity["tenant_id"])
-    set_session_cookie(response, request, token)
-    return _payload(context, token)
+        if str(exc) != "EMAIL_EXISTS":
+            raise
+    return {"detail": _REGISTRATION_ACCEPTED}
 
 
 @router.post("/login")
@@ -148,6 +151,10 @@ async def login(body: LoginRequest, response: Response, request: Request):
     password_ok = False
     if user is not None and user["status"] == "active":
         password_ok = await verify_password_async(body.password, user["password_hash"])
+    else:
+        # Spend the same scrypt work for unknown/inactive accounts so response
+        # timing cannot be used to enumerate registered emails.
+        await verify_password_async(body.password, DUMMY_PASSWORD_HASH)
     if user is None or user["status"] != "active" or not password_ok:
         auth_limiter.record_login_failure(email)
         raise HTTPException(status_code=401, detail="Invalid email or password")

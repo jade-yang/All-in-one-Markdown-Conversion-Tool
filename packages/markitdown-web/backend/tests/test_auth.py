@@ -37,7 +37,9 @@ def auth_app(tmp_path, monkeypatch):
     return app
 
 
-def _register(client: TestClient, email: str, tenant_name: str = "Workspace"):
+def _register(
+    client: TestClient, email: str, tenant_name: str = "Workspace"
+):
     return client.post(
         "/api/v1/auth/register",
         json={
@@ -47,6 +49,22 @@ def _register(client: TestClient, email: str, tenant_name: str = "Workspace"):
             "tenant_name": tenant_name,
         },
     )
+
+
+def _login(client: TestClient, email: str, password: str = "correct-horse-battery"):
+    return client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": password},
+    )
+
+
+def _register_and_login(
+    client: TestClient, email: str, tenant_name: str = "Workspace"
+):
+    assert _register(client, email, tenant_name).status_code == 202
+    response = _login(client, email)
+    assert response.status_code == 200
+    return response
 
 
 def test_password_hashing_is_salted_and_verifiable():
@@ -100,8 +118,14 @@ def test_password_hashing_is_off_loop_and_concurrency_bounded(monkeypatch):
 def test_register_login_me_and_logout(auth_app):
     client = TestClient(auth_app)
     response = _register(client, "alice@example.com")
-    assert response.status_code == 201
-    payload = response.json()
+    assert response.status_code == 202
+    assert set(response.json()) == {"detail"}
+    assert "markitdown_session" not in response.cookies
+    assert client.cookies.get("markitdown_session") is None
+
+    login = _login(client, "alice@example.com")
+    assert login.status_code == 200
+    payload = login.json()
     assert payload["active_tenant"]["role"] == "owner"
     assert client.cookies.get("markitdown_session")
 
@@ -120,27 +144,61 @@ def test_register_login_me_and_logout(auth_app):
     assert client.post("/api/v1/auth/logout").status_code == 200
     assert client.get("/api/v1/protected").status_code == 401
 
-    assert (
-        client.post(
-            "/api/v1/auth/login",
-            json={"email": "alice@example.com", "password": "wrong-password"},
-        ).status_code
-        == 401
-    )
-    assert (
-        client.post(
-            "/api/v1/auth/login",
-            json={"email": "alice@example.com", "password": "correct-horse-battery"},
-        ).status_code
-        == 200
-    )
+    assert _login(client, "alice@example.com", "wrong-password").status_code == 401
+    assert _login(client, "alice@example.com").status_code == 200
+
+
+def test_register_response_is_generic_for_new_and_existing_email(auth_app):
+    client = TestClient(auth_app)
+    first = _register(client, "alice@example.com")
+    assert first.status_code == 202
+    duplicate = _register(client, "alice@example.com", "Other Workspace")
+    assert duplicate.status_code == 202
+    assert duplicate.json() == first.json()
+    assert "markitdown_session" not in duplicate.cookies
+    assert client.cookies.get("markitdown_session") is None
+
+    conn = db.get_db()
+    users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    sessions = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+    conn.close()
+    assert users == 1
+    assert sessions == 0
+    assert _login(client, "alice@example.com").status_code == 200
+
+
+def test_login_unknown_email_runs_dummy_password_hash(auth_app, monkeypatch):
+    client = TestClient(auth_app)
+    _register_and_login(client, "alice@example.com")
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    seen: list[str] = []
+
+    def spy_verify(password: str, encoded: str) -> bool:
+        seen.append(encoded)
+        return False
+
+    monkeypatch.setattr(security, "verify_password", spy_verify)
+    unknown = _login(client, "nobody@example.com", "wrong-password")
+    assert unknown.status_code == 401
+    assert unknown.json() == {"detail": "Invalid email or password"}
+    assert seen == [security.DUMMY_PASSWORD_HASH]
+
+    repo_user = auth_db.get_user_by_email("alice@example.com")
+    seen.clear()
+    known = _login(client, "alice@example.com", "wrong-password")
+    assert known.status_code == 401
+    assert known.json() == unknown.json()
+    assert seen == [repo_user["password_hash"]]
+    assert security.DUMMY_PASSWORD_HASH != repo_user["password_hash"]
 
 
 def test_tenant_header_cannot_cross_membership_boundary(auth_app):
     alice = TestClient(auth_app)
     bob = TestClient(auth_app)
-    alice_payload = _register(alice, "alice@example.com", "Alice Workspace").json()
-    bob_payload = _register(bob, "bob@example.com", "Bob Workspace").json()
+    alice_payload = _register_and_login(
+        alice, "alice@example.com", "Alice Workspace"
+    ).json()
+    bob_payload = _register_and_login(bob, "bob@example.com", "Bob Workspace").json()
 
     denied = alice.get(
         "/api/v1/protected",
@@ -159,7 +217,7 @@ def test_tenant_header_cannot_cross_membership_boundary(auth_app):
 
 def test_expired_sessions_are_removed(auth_app):
     client = TestClient(auth_app)
-    _register(client, "alice@example.com")
+    _register_and_login(client, "alice@example.com")
     conn = db.get_db()
     conn.execute("UPDATE sessions SET expires_at='2000-01-01T00:00:00+00:00'")
     conn.commit()
@@ -170,62 +228,32 @@ def test_expired_sessions_are_removed(auth_app):
 
 def test_failed_logins_trigger_account_lockout_with_retry_after(auth_app):
     client = TestClient(auth_app)
-    assert _register(client, "alice@example.com").status_code == 201
+    _register_and_login(client, "alice@example.com")
     assert client.post("/api/v1/auth/logout").status_code == 200
     for _ in range(5):
-        response = client.post(
-            "/api/v1/auth/login",
-            json={"email": "alice@example.com", "password": "wrong-password"},
-        )
+        response = _login(client, "alice@example.com", "wrong-password")
         assert response.status_code == 401
-    locked = client.post(
-        "/api/v1/auth/login",
-        json={"email": "alice@example.com", "password": "correct-horse-battery"},
-    )
+    locked = _login(client, "alice@example.com")
     assert locked.status_code == 429
     assert int(locked.headers["Retry-After"]) >= 1
 
 
 def test_successful_login_resets_failed_attempt_counter(auth_app):
     client = TestClient(auth_app)
-    assert _register(client, "alice@example.com").status_code == 201
+    _register_and_login(client, "alice@example.com")
     assert client.post("/api/v1/auth/logout").status_code == 200
     for _ in range(4):
-        assert (
-            client.post(
-                "/api/v1/auth/login",
-                json={"email": "alice@example.com", "password": "wrong-password"},
-            ).status_code
-            == 401
-        )
-    assert (
-        client.post(
-            "/api/v1/auth/login",
-            json={"email": "alice@example.com", "password": "correct-horse-battery"},
-        ).status_code
-        == 200
-    )
+        assert _login(client, "alice@example.com", "wrong-password").status_code == 401
+    assert _login(client, "alice@example.com").status_code == 200
     for _ in range(4):
-        assert (
-            client.post(
-                "/api/v1/auth/login",
-                json={"email": "alice@example.com", "password": "wrong-password"},
-            ).status_code
-            == 401
-        )
-    assert (
-        client.post(
-            "/api/v1/auth/login",
-            json={"email": "alice@example.com", "password": "correct-horse-battery"},
-        ).status_code
-        == 200
-    )
+        assert _login(client, "alice@example.com", "wrong-password").status_code == 401
+    assert _login(client, "alice@example.com").status_code == 200
 
 
 def test_registration_is_rate_limited_per_ip(auth_app, monkeypatch):
     monkeypatch.setattr(auth_limiter, "AUTH_REGISTER_IP_LIMIT", 1)
     client = TestClient(auth_app)
-    assert _register(client, "alice@example.com").status_code == 201
+    assert _register(client, "alice@example.com").status_code == 202
     limited = _register(client, "bob@example.com")
     assert limited.status_code == 429
     assert int(limited.headers["Retry-After"]) >= 1
@@ -233,13 +261,8 @@ def test_registration_is_rate_limited_per_ip(auth_app, monkeypatch):
 
 def test_login_rotates_and_revokes_presented_session(auth_app):
     client = TestClient(auth_app)
-    registered = _register(client, "alice@example.com")
-    assert registered.status_code == 201
-    old_token = registered.json()["access_token"]
-    rotated = client.post(
-        "/api/v1/auth/login",
-        json={"email": "alice@example.com", "password": "correct-horse-battery"},
-    )
+    old_token = _register_and_login(client, "alice@example.com").json()["access_token"]
+    rotated = _login(client, "alice@example.com")
     assert rotated.status_code == 200
     new_token = rotated.json()["access_token"]
     assert new_token != old_token

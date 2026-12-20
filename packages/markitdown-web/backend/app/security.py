@@ -126,6 +126,20 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
 }
 
 
+# Placeholder verified against unknown or inactive accounts so login spends the
+# same scrypt work regardless of whether the email exists (enumeration timing).
+DUMMY_PASSWORD_HASH = "$".join(
+    [
+        _PASSWORD_SCHEME,
+        str(_PASSWORD_SCRYPT_N),
+        str(_PASSWORD_SCRYPT_R),
+        str(_PASSWORD_SCRYPT_P),
+        "00" * 16,
+        "00" * 32,
+    ]
+)
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.scrypt(
