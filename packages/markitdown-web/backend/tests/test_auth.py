@@ -1,4 +1,5 @@
 import asyncio
+import concurrent.futures
 import hashlib
 import os
 import threading
@@ -314,6 +315,45 @@ def test_failed_logins_trigger_account_lockout_with_retry_after(auth_app):
         response = _login(client, "alice@example.com", "wrong-password")
         assert response.status_code == 401
     locked = _login(client, "alice@example.com")
+    assert locked.status_code == 429
+    assert int(locked.headers["Retry-After"]) >= 1
+
+
+def test_concurrent_logins_cannot_bypass_account_lockout_budget(auth_app, monkeypatch):
+    setup_client = TestClient(auth_app)
+    _register_and_login(setup_client, "alice@example.com")
+    assert setup_client.post("/api/v1/auth/logout").status_code == 200
+
+    started_lock = threading.Lock()
+    state = {"started": 0}
+    five_started = threading.Event()
+
+    async def slow_verify(password: str, encoded: str) -> bool:
+        with started_lock:
+            state["started"] += 1
+            if state["started"] >= 5:
+                five_started.set()
+        await asyncio.to_thread(five_started.wait, 5)
+        return False
+
+    monkeypatch.setattr("app.api.auth.verify_password_async", slow_verify)
+    workers = 10
+    barrier = threading.Barrier(workers)
+
+    def attempt(_):
+        client = TestClient(auth_app)
+        barrier.wait()
+        return _login(client, "alice@example.com", "wrong-password").status_code
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        statuses = list(pool.map(attempt, range(workers)))
+
+    # Only AUTH_MAX_FAILED_LOGINS (5) verifications may be admitted; the rest
+    # are rejected before spending scrypt work or adding guesses.
+    assert state["started"] == 5
+    assert statuses.count(401) == 5
+    assert statuses.count(429) == workers - 5
+    locked = _login(TestClient(auth_app), "alice@example.com", "wrong-password")
     assert locked.status_code == 429
     assert int(locked.headers["Retry-After"]) >= 1
 

@@ -49,6 +49,16 @@ class _AccountState:
     window_started: float = 0.0
     locked_until: float = 0.0
     lock_level: int = 0
+    in_flight: int = 0
+
+
+@dataclass
+class LoginAttempt:
+    """Reservation token for one admitted password verification."""
+
+    key: str
+    locked_probe: bool = False
+    settled: bool = False
 
 
 _lock = threading.Lock()
@@ -96,8 +106,15 @@ def _consume_ip_attempt_locked(
     attempts.append(now)
 
 
-def begin_login_attempt(ip: str, email: str) -> None:
-    """Record a login attempt for the IP and reject locked accounts."""
+def begin_login_attempt(ip: str, email: str) -> LoginAttempt:
+    """Reserve one login verification slot for the IP and account.
+
+    The reservation participates in the failure budget so a burst of
+    concurrent requests cannot all pass the lock check before any failure is
+    recorded. Callers must settle the returned token with
+    ``record_login_success`` / ``record_login_failure``; ``abandon_login_attempt``
+    releases it if password verification is interrupted.
+    """
     now = time.monotonic()
     key = _account_key(email)
     with _lock:
@@ -116,17 +133,59 @@ def begin_login_attempt(ip: str, email: str) -> None:
                 retry_after,
                 "Too many failed sign-in attempts. Please try again later.",
             )
-
-
-def record_login_failure(email: str) -> None:
-    now = time.monotonic()
-    key = _account_key(email)
-    with _lock:
-        state = _accounts.get(key)
+        failures = state.failures if state is not None else 0
+        in_flight = state.in_flight if state is not None else 0
+        if failures + in_flight >= AUTH_MAX_FAILED_LOGINS:
+            logger.warning(
+                "Auth login rejected at in-flight failure budget account=%s "
+                "failures=%s in_flight=%s",
+                key[:12],
+                failures,
+                in_flight,
+            )
+            raise AuthRateLimited(
+                1,
+                "Too many concurrent sign-in attempts. Please try again shortly.",
+            )
         if state is None:
             _evict_if_full_locked(_accounts)
             state = _AccountState(window_started=now)
             _accounts[key] = state
+        state.in_flight += 1
+        return LoginAttempt(key=key)
+
+
+def _settle_attempt_locked(attempt: LoginAttempt) -> _AccountState | None:
+    if attempt.settled:
+        return _accounts.get(attempt.key)
+    attempt.settled = True
+    state = _accounts.get(attempt.key)
+    if state is not None:
+        state.in_flight = max(0, state.in_flight - 1)
+    return state
+
+
+def record_login_failure(attempt: LoginAttempt) -> float | None:
+    """Record a failed verification; return remaining lock time if already locked.
+
+    A request admitted before a concurrent failure triggered the lock must not
+    extend or escalate it. Returning the remaining lock lets the caller answer
+    with 429 after the await instead of silently counting another attempt.
+    """
+    now = time.monotonic()
+    with _lock:
+        state = _settle_attempt_locked(attempt)
+        if state is None:
+            _evict_if_full_locked(_accounts)
+            state = _AccountState(window_started=now)
+            _accounts[attempt.key] = state
+        if state.locked_until > now:
+            logger.warning(
+                "Auth login failed after concurrent lock account=%s retry_after=%ss",
+                attempt.key[:12],
+                max(1, int(math.ceil(state.locked_until - now))),
+            )
+            return state.locked_until - now
         if (
             state.window_started == 0.0
             or now - state.window_started > AUTH_FAILURE_WINDOW_SECONDS
@@ -145,16 +204,41 @@ def record_login_failure(email: str) -> None:
             state.window_started = now
             logger.warning(
                 "Auth account lockout triggered account=%s lock_seconds=%s level=%s",
-                key[:12],
+                attempt.key[:12],
                 delay,
                 state.lock_level,
             )
+        return None
 
 
-def record_login_success(email: str) -> None:
-    key = _account_key(email)
+def record_login_success(attempt: LoginAttempt) -> None:
+    now = time.monotonic()
     with _lock:
-        _accounts.pop(key, None)
+        state = _settle_attempt_locked(attempt)
+        if state is None:
+            return
+        if state.in_flight > 0:
+            # Another admitted attempt is still verifying; clear the account's
+            # failure/lock state but keep the reservation count intact.
+            state.failures = 0
+            state.window_started = now
+            state.locked_until = 0.0
+            state.lock_level = 0
+        else:
+            _accounts.pop(attempt.key, None)
+
+
+def abandon_login_attempt(attempt: LoginAttempt) -> None:
+    """Release an unsettled reservation after an unexpected error/cancellation."""
+    with _lock:
+        state = _settle_attempt_locked(attempt)
+        if state is not None and state.in_flight == 0:
+            if (
+                state.failures == 0
+                and state.locked_until <= time.monotonic()
+                and state.lock_level == 0
+            ):
+                _accounts.pop(attempt.key, None)
 
 
 def begin_register_attempt(ip: str) -> None:

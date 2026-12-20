@@ -145,32 +145,42 @@ async def register(body: RegisterRequest, request: Request):
 async def login(body: LoginRequest, response: Response, request: Request):
     email = _normalize_email(body.email)
     try:
-        auth_limiter.begin_login_attempt(get_client_ip(request), email)
+        attempt = auth_limiter.begin_login_attempt(get_client_ip(request), email)
     except AuthRateLimited as exc:
         raise _rate_limited(exc) from exc
-    user = auth_db.get_user_by_email(email)
-    password_ok = False
-    if user is not None and user["status"] == "active":
-        stored_hash = user["password_hash"]
-        needs_rehash = password_needs_rehash(stored_hash)
-        password_ok = await verify_password_async(body.password, stored_hash)
-        if password_ok and needs_rehash:
-            # Transparently upgrade legacy parameter hashes after a successful
-            # login; the plaintext password is only available here.
-            upgraded_hash = await hash_password_async(body.password)
-            auth_db.update_password_hash(user["id"], upgraded_hash)
-        elif not password_ok and needs_rehash:
-            # Keep timing comparable to current-parameter accounts so legacy
-            # hashes do not reintroduce a login timing oracle.
+    try:
+        user = auth_db.get_user_by_email(email)
+        password_ok = False
+        if user is not None and user["status"] == "active":
+            stored_hash = user["password_hash"]
+            needs_rehash = password_needs_rehash(stored_hash)
+            password_ok = await verify_password_async(body.password, stored_hash)
+            if password_ok and needs_rehash:
+                # Transparently upgrade legacy parameter hashes after a successful
+                # login; the plaintext password is only available here.
+                upgraded_hash = await hash_password_async(body.password)
+                auth_db.update_password_hash(user["id"], upgraded_hash)
+            elif not password_ok and needs_rehash:
+                # Keep timing comparable to current-parameter accounts so legacy
+                # hashes do not reintroduce a login timing oracle.
+                await verify_password_async(body.password, DUMMY_PASSWORD_HASH)
+        else:
+            # Spend the same scrypt work for unknown/inactive accounts so response
+            # timing cannot be used to enumerate registered emails.
             await verify_password_async(body.password, DUMMY_PASSWORD_HASH)
-    else:
-        # Spend the same scrypt work for unknown/inactive accounts so response
-        # timing cannot be used to enumerate registered emails.
-        await verify_password_async(body.password, DUMMY_PASSWORD_HASH)
-    if user is None or user["status"] != "active" or not password_ok:
-        auth_limiter.record_login_failure(email)
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-    auth_limiter.record_login_success(email)
+        if user is None or user["status"] != "active" or not password_ok:
+            retry_after = auth_limiter.record_login_failure(attempt)
+            if retry_after is not None:
+                raise _rate_limited(
+                    AuthRateLimited(
+                        retry_after,
+                        "Too many failed sign-in attempts. Please try again later.",
+                    )
+                )
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+        auth_limiter.record_login_success(attempt)
+    finally:
+        auth_limiter.abandon_login_attempt(attempt)
     memberships = [
         item
         for item in auth_db.get_memberships(user["id"])
