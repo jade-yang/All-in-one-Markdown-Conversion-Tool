@@ -307,6 +307,67 @@ def test_expired_sessions_are_removed(auth_app):
     assert client.get("/api/v1/protected").status_code == 401
 
 
+def test_auth_limiter_account_cache_is_lru(monkeypatch):
+    monkeypatch.setattr(auth_limiter, "_MAX_TRACKED_ACCOUNT_KEYS", 3)
+    monkeypatch.setattr(auth_limiter, "AUTH_LOGIN_IP_LIMIT", 1000)
+    for name in ("a", "b", "c"):
+        attempt = auth_limiter.begin_login_attempt("198.51.100.1", f"{name}@example.com")
+        auth_limiter.record_login_failure(attempt)
+    # Accessing "a" refreshes it in the LRU order.
+    attempt = auth_limiter.begin_login_attempt("198.51.100.1", "a@example.com")
+    auth_limiter.abandon_login_attempt(attempt)
+    attempt = auth_limiter.begin_login_attempt("198.51.100.1", "d@example.com")
+    auth_limiter.record_login_failure(attempt)
+    assert len(auth_limiter._accounts) == 3
+    assert auth_limiter._account_key("a@example.com") in auth_limiter._accounts
+    assert auth_limiter._account_key("d@example.com") in auth_limiter._accounts
+    assert auth_limiter._account_key("b@example.com") not in auth_limiter._accounts
+
+
+def test_auth_limiter_eviction_preserves_locked_account(monkeypatch):
+    monkeypatch.setattr(auth_limiter, "_MAX_TRACKED_ACCOUNT_KEYS", 3)
+    monkeypatch.setattr(auth_limiter, "AUTH_LOGIN_IP_LIMIT", 1000)
+    for _ in range(5):
+        attempt = auth_limiter.begin_login_attempt(
+            "198.51.100.2", "victim@example.com"
+        )
+        auth_limiter.record_login_failure(attempt)
+    victim_key = auth_limiter._account_key("victim@example.com")
+    assert auth_limiter._accounts[victim_key].locked_until > auth_limiter._now()
+    for index in range(10):
+        attempt = auth_limiter.begin_login_attempt(
+            "198.51.100.2", f"filler{index}@example.com"
+        )
+        auth_limiter.record_login_failure(attempt)
+    assert len(auth_limiter._accounts) <= 3
+    assert victim_key in auth_limiter._accounts
+    assert auth_limiter._accounts[victim_key].locked_until > auth_limiter._now()
+
+
+def test_auth_limiter_ip_cache_is_lru_and_drops_expired(monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(auth_limiter, "_now", lambda: clock["now"])
+    monkeypatch.setattr(auth_limiter, "_MAX_TRACKED_IP_KEYS", 2)
+    monkeypatch.setattr(auth_limiter, "AUTH_LOGIN_IP_LIMIT", 100)
+    monkeypatch.setattr(auth_limiter, "AUTH_IP_WINDOW_SECONDS", 10)
+
+    def touch(ip: str) -> None:
+        attempt = auth_limiter.begin_login_attempt(ip, "cache@example.com")
+        auth_limiter.abandon_login_attempt(attempt)
+
+    touch("198.51.100.10")
+    touch("198.51.100.11")
+    touch("198.51.100.10")
+    touch("198.51.100.12")
+    assert ("login", "198.51.100.11") not in auth_limiter._ip_attempts
+    assert ("login", "198.51.100.10") in auth_limiter._ip_attempts
+    assert ("login", "198.51.100.12") in auth_limiter._ip_attempts
+
+    clock["now"] += 20.0
+    touch("198.51.100.13")
+    assert list(auth_limiter._ip_attempts) == [("login", "198.51.100.13")]
+
+
 def test_failed_logins_trigger_account_lockout_with_retry_after(auth_app):
     client = TestClient(auth_app)
     _register_and_login(client, "alice@example.com")

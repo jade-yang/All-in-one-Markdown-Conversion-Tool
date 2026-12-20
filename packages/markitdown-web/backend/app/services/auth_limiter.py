@@ -14,7 +14,7 @@ import logging
 import math
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 
 from ..config import (
@@ -29,7 +29,11 @@ from ..config import (
 
 logger = logging.getLogger(__name__)
 
-_MAX_TRACKED_KEYS = 10_000
+# IP attempt windows and account lockout state evolve independently; keeping
+# separate bounded LRU stores stops a flood of one key type from evicting the
+# other type's counters.
+_MAX_TRACKED_IP_KEYS = 10_000
+_MAX_TRACKED_ACCOUNT_KEYS = 10_000
 
 
 class AuthRateLimited(Exception):
@@ -68,8 +72,8 @@ class LoginAttempt:
 
 
 _lock = threading.Lock()
-_ip_attempts: dict[tuple[str, str], deque[float]] = {}
-_accounts: dict[str, _AccountState] = {}
+_ip_attempts: "OrderedDict[tuple[str, str], deque[float]]" = OrderedDict()
+_accounts: "OrderedDict[str, _AccountState]" = OrderedDict()
 
 
 def reset_auth_limits() -> None:
@@ -83,9 +87,74 @@ def _account_key(email: str) -> str:
     return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
 
 
-def _evict_if_full_locked(store: dict) -> None:
-    while len(store) >= _MAX_TRACKED_KEYS:
-        store.pop(next(iter(store)))
+def _evict_ip_attempts_if_full_locked(now: float) -> None:
+    if len(_ip_attempts) < _MAX_TRACKED_IP_KEYS:
+        return
+    cutoff = now - AUTH_IP_WINDOW_SECONDS
+    for key in list(_ip_attempts.keys()):
+        attempts = _ip_attempts[key]
+        while attempts and attempts[0] <= cutoff:
+            attempts.popleft()
+        if not attempts:
+            del _ip_attempts[key]
+    while len(_ip_attempts) >= _MAX_TRACKED_IP_KEYS:
+        _ip_attempts.popitem(last=False)
+
+
+def _account_is_hard_protected_locked(state: _AccountState, now: float) -> bool:
+    return (
+        state.in_flight > 0
+        or state.locked_until > now
+        or state.locked_probe_used
+    )
+
+
+def _evict_accounts_if_full_locked(now: float) -> None:
+    if len(_accounts) < _MAX_TRACKED_ACCOUNT_KEYS:
+        return
+    # First discard idle/expired account state.
+    for key in list(_accounts.keys()):
+        if len(_accounts) < _MAX_TRACKED_ACCOUNT_KEYS:
+            return
+        state = _accounts[key]
+        if (
+            state.in_flight == 0
+            and state.locked_until <= now
+            and (state.failures == 0 or now - state.window_started > AUTH_FAILURE_WINDOW_SECONDS)
+            and (
+                state.lock_level == 0
+                or state.last_penalty_at <= 0.0
+                or now - state.last_penalty_at > AUTH_FAILURE_WINDOW_SECONDS
+            )
+        ):
+            del _accounts[key]
+    # Then evict least-recently-used unlocked accounts, preserving active
+    # lockouts and in-flight reservations so flooding new keys cannot clear
+    # another account's protection state.
+    for key in list(_accounts.keys()):
+        if len(_accounts) < _MAX_TRACKED_ACCOUNT_KEYS:
+            return
+        if not _account_is_hard_protected_locked(_accounts[key], now):
+            del _accounts[key]
+    # Extremely unlikely: every tracked account is locked/in-flight. Keep the
+    # store bounded, preferring to preserve the newest entries.
+    while len(_accounts) >= _MAX_TRACKED_ACCOUNT_KEYS:
+        evicted_key, _ = _accounts.popitem(last=False)
+        logger.warning(
+            "Auth account store saturated; evicting protected account key=%s",
+            evicted_key[:12],
+        )
+
+
+def _get_or_create_account_locked(key: str, now: float) -> _AccountState:
+    state = _accounts.get(key)
+    if state is not None:
+        _accounts.move_to_end(key)
+        return state
+    _evict_accounts_if_full_locked(now)
+    state = _AccountState(window_started=now)
+    _accounts[key] = state
+    return state
 
 
 def _decay_lock_level_locked(state: _AccountState, now: float) -> None:
@@ -113,9 +182,11 @@ def _consume_ip_attempt_locked(
     key = (action, ip)
     attempts = _ip_attempts.get(key)
     if attempts is None:
-        _evict_if_full_locked(_ip_attempts)
+        _evict_ip_attempts_if_full_locked(now)
         attempts = deque()
         _ip_attempts[key] = attempts
+    else:
+        _ip_attempts.move_to_end(key)
     cutoff = now - window
     while attempts and attempts[0] <= cutoff:
         attempts.popleft()
@@ -148,6 +219,7 @@ def begin_login_attempt(ip: str, email: str) -> LoginAttempt:
         )
         state = _accounts.get(key)
         if state is not None:
+            _accounts.move_to_end(key)
             _decay_lock_level_locked(state, now)
             if state.locked_until and state.locked_until <= now:
                 state.locked_until = 0.0
@@ -192,9 +264,7 @@ def begin_login_attempt(ip: str, email: str) -> LoginAttempt:
                 "Too many concurrent sign-in attempts. Please try again shortly.",
             )
         if state is None:
-            _evict_if_full_locked(_accounts)
-            state = _AccountState(window_started=now)
-            _accounts[key] = state
+            state = _get_or_create_account_locked(key, now)
         state.in_flight += 1
         return LoginAttempt(key=key)
 
@@ -222,9 +292,9 @@ def record_login_failure(attempt: LoginAttempt) -> float | None:
             return None
         state = _settle_attempt_locked(attempt)
         if state is None:
-            _evict_if_full_locked(_accounts)
-            state = _AccountState(window_started=now)
-            _accounts[attempt.key] = state
+            state = _get_or_create_account_locked(attempt.key, now)
+        else:
+            _accounts.move_to_end(attempt.key)
         _decay_lock_level_locked(state, now)
         if state.locked_until > now:
             logger.warning(
@@ -312,7 +382,7 @@ def abandon_login_attempt(attempt: LoginAttempt) -> None:
 
 
 def begin_register_attempt(ip: str) -> None:
-    now = time.monotonic()
+    now = _now()
     with _lock:
         _consume_ip_attempt_locked(
             "register", ip, AUTH_REGISTER_IP_LIMIT, AUTH_IP_WINDOW_SECONDS, now
