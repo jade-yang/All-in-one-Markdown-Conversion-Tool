@@ -49,7 +49,13 @@ class _AccountState:
     window_started: float = 0.0
     locked_until: float = 0.0
     lock_level: int = 0
+    last_penalty_at: float = 0.0
+    locked_probe_used: bool = False
     in_flight: int = 0
+
+
+def _now() -> float:
+    return time.monotonic()
 
 
 @dataclass
@@ -80,6 +86,25 @@ def _account_key(email: str) -> str:
 def _evict_if_full_locked(store: dict) -> None:
     while len(store) >= _MAX_TRACKED_KEYS:
         store.pop(next(iter(store)))
+
+
+def _decay_lock_level_locked(state: _AccountState, now: float) -> None:
+    """Decay escalation one level per quiet failure window.
+
+    Repeated failures keep ``last_penalty_at`` fresh so active attacks still
+    escalate, but an account that is left alone returns to the base lockout
+    instead of staying pinned at the maximum delay forever.
+    """
+    if state.lock_level <= 0 or state.last_penalty_at <= 0.0:
+        return
+    periods = int((now - state.last_penalty_at) // AUTH_FAILURE_WINDOW_SECONDS)
+    if periods <= 0:
+        return
+    state.lock_level = max(0, state.lock_level - periods)
+    state.last_penalty_at += periods * AUTH_FAILURE_WINDOW_SECONDS
+    if state.lock_level == 0:
+        state.failures = 0
+        state.window_started = now
 
 
 def _consume_ip_attempt_locked(
@@ -115,24 +140,43 @@ def begin_login_attempt(ip: str, email: str) -> LoginAttempt:
     ``record_login_success`` / ``record_login_failure``; ``abandon_login_attempt``
     releases it if password verification is interrupted.
     """
-    now = time.monotonic()
+    now = _now()
     key = _account_key(email)
     with _lock:
         _consume_ip_attempt_locked(
             "login", ip, AUTH_LOGIN_IP_LIMIT, AUTH_IP_WINDOW_SECONDS, now
         )
         state = _accounts.get(key)
+        if state is not None:
+            _decay_lock_level_locked(state, now)
+            if state.locked_until and state.locked_until <= now:
+                state.locked_until = 0.0
+                state.locked_probe_used = False
         if state and state.locked_until > now:
             retry_after = state.locked_until - now
+            if state.in_flight > 0 or state.locked_probe_used:
+                logger.warning(
+                    "Auth login rejected while account locked account=%s "
+                    "retry_after=%ss",
+                    key[:12],
+                    max(1, int(math.ceil(retry_after))),
+                )
+                raise AuthRateLimited(
+                    retry_after,
+                    "Too many failed sign-in attempts. Please try again later.",
+                )
+            # A single verification probe per lock period lets a legitimate
+            # owner with the correct password recover immediately; a wrong
+            # probe is throttled until the remaining lock seconds elapse.
+            state.locked_probe_used = True
+            state.in_flight += 1
             logger.warning(
-                "Auth login rejected while account locked account=%s retry_after=%ss",
+                "Auth login probe allowed while account locked account=%s "
+                "retry_after=%ss",
                 key[:12],
                 max(1, int(math.ceil(retry_after))),
             )
-            raise AuthRateLimited(
-                retry_after,
-                "Too many failed sign-in attempts. Please try again later.",
-            )
+            return LoginAttempt(key=key, locked_probe=True)
         failures = state.failures if state is not None else 0
         in_flight = state.in_flight if state is not None else 0
         if failures + in_flight >= AUTH_MAX_FAILED_LOGINS:
@@ -172,20 +216,26 @@ def record_login_failure(attempt: LoginAttempt) -> float | None:
     extend or escalate it. Returning the remaining lock lets the caller answer
     with 429 after the await instead of silently counting another attempt.
     """
-    now = time.monotonic()
+    now = _now()
     with _lock:
+        if attempt.settled:
+            return None
         state = _settle_attempt_locked(attempt)
         if state is None:
             _evict_if_full_locked(_accounts)
             state = _AccountState(window_started=now)
             _accounts[attempt.key] = state
+        _decay_lock_level_locked(state, now)
         if state.locked_until > now:
             logger.warning(
-                "Auth login failed after concurrent lock account=%s retry_after=%ss",
+                "Auth login failed while account locked account=%s retry_after=%ss",
                 attempt.key[:12],
                 max(1, int(math.ceil(state.locked_until - now))),
             )
             return state.locked_until - now
+        if state.locked_until:
+            state.locked_until = 0.0
+            state.locked_probe_used = False
         if (
             state.window_started == 0.0
             or now - state.window_started > AUTH_FAILURE_WINDOW_SECONDS
@@ -200,6 +250,8 @@ def record_login_failure(attempt: LoginAttempt) -> float | None:
                 AUTH_LOCKOUT_MAX_SECONDS,
             )
             state.locked_until = now + delay
+            state.last_penalty_at = now
+            state.locked_probe_used = False
             state.failures = 0
             state.window_started = now
             logger.warning(
@@ -212,11 +264,14 @@ def record_login_failure(attempt: LoginAttempt) -> float | None:
 
 
 def record_login_success(attempt: LoginAttempt) -> None:
-    now = time.monotonic()
+    now = _now()
     with _lock:
+        if attempt.settled:
+            return
         state = _settle_attempt_locked(attempt)
         if state is None:
             return
+        was_locked = state.locked_until > now
         if state.in_flight > 0:
             # Another admitted attempt is still verifying; clear the account's
             # failure/lock state but keep the reservation count intact.
@@ -224,18 +279,33 @@ def record_login_success(attempt: LoginAttempt) -> None:
             state.window_started = now
             state.locked_until = 0.0
             state.lock_level = 0
+            state.last_penalty_at = 0.0
+            state.locked_probe_used = False
         else:
             _accounts.pop(attempt.key, None)
+        if was_locked:
+            logger.warning(
+                "Auth account lock cleared by successful login account=%s probe=%s",
+                attempt.key[:12],
+                attempt.locked_probe,
+            )
 
 
 def abandon_login_attempt(attempt: LoginAttempt) -> None:
     """Release an unsettled reservation after an unexpected error/cancellation."""
     with _lock:
+        if attempt.settled:
+            return
         state = _settle_attempt_locked(attempt)
-        if state is not None and state.in_flight == 0:
+        if state is None:
+            return
+        if attempt.locked_probe and state.locked_until > _now():
+            # Do not burn the owner's probe if verification was interrupted.
+            state.locked_probe_used = False
+        if state.in_flight == 0:
             if (
                 state.failures == 0
-                and state.locked_until <= time.monotonic()
+                and state.locked_until <= _now()
                 and state.lock_level == 0
             ):
                 _accounts.pop(attempt.key, None)

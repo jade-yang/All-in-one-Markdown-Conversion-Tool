@@ -314,9 +314,73 @@ def test_failed_logins_trigger_account_lockout_with_retry_after(auth_app):
     for _ in range(5):
         response = _login(client, "alice@example.com", "wrong-password")
         assert response.status_code == 401
-    locked = _login(client, "alice@example.com")
+    locked = _login(client, "alice@example.com", "wrong-password")
     assert locked.status_code == 429
     assert int(locked.headers["Retry-After"]) >= 1
+
+
+def test_correct_password_unlocks_account_during_lockout(auth_app):
+    client = TestClient(auth_app)
+    _register_and_login(client, "alice@example.com")
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    for _ in range(5):
+        assert _login(client, "alice@example.com", "wrong-password").status_code == 401
+    unlocked = _login(client, "alice@example.com")
+    assert unlocked.status_code == 200
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    # The successful probe cleared failures and escalation state.
+    for _ in range(4):
+        assert _login(client, "alice@example.com", "wrong-password").status_code == 401
+    assert _login(client, "alice@example.com").status_code == 200
+
+
+def test_locked_probe_is_single_use_and_expires(auth_app, monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(auth_limiter, "_now", lambda: clock["now"])
+    client = TestClient(auth_app)
+    _register_and_login(client, "alice@example.com")
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    for _ in range(5):
+        assert _login(client, "alice@example.com", "wrong-password").status_code == 401
+    key = auth_limiter._account_key("alice@example.com")
+    assert auth_limiter._accounts[key].lock_level == 1
+
+    # One wrong verification probe is allowed during the lock, then throttled.
+    wrong_probe = _login(client, "alice@example.com", "wrong-password")
+    assert wrong_probe.status_code == 429
+    assert int(wrong_probe.headers["Retry-After"]) == 60
+    assert auth_limiter._accounts[key].lock_level == 1
+
+    throttled_correct = _login(client, "alice@example.com")
+    assert throttled_correct.status_code == 429
+    assert int(throttled_correct.headers["Retry-After"]) == 60
+
+    clock["now"] += 61
+    assert _login(client, "alice@example.com").status_code == 200
+
+
+def test_lockout_level_decays_after_quiet_failure_windows(auth_app, monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(auth_limiter, "_now", lambda: clock["now"])
+    monkeypatch.setattr(auth_limiter, "AUTH_LOCKOUT_BASE_SECONDS", 5)
+    monkeypatch.setattr(auth_limiter, "AUTH_FAILURE_WINDOW_SECONDS", 10)
+    client = TestClient(auth_app)
+    _register_and_login(client, "alice@example.com")
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    for _ in range(5):
+        assert _login(client, "alice@example.com", "wrong-password").status_code == 401
+    key = auth_limiter._account_key("alice@example.com")
+    state = auth_limiter._accounts[key]
+    assert state.lock_level == 1
+    assert state.locked_until == 1005.0
+
+    # Two quiet failure windows should decay the escalation to zero, so the
+    # next lockout starts again at the base delay rather than escalating.
+    clock["now"] += 25.0
+    for _ in range(5):
+        assert _login(client, "alice@example.com", "wrong-password").status_code == 401
+    assert state.lock_level == 1
+    assert state.locked_until == 1030.0
 
 
 def test_concurrent_logins_cannot_bypass_account_lockout_budget(auth_app, monkeypatch):
@@ -327,13 +391,14 @@ def test_concurrent_logins_cannot_bypass_account_lockout_budget(auth_app, monkey
     started_lock = threading.Lock()
     state = {"started": 0}
     five_started = threading.Event()
+    release = threading.Event()
 
     async def slow_verify(password: str, encoded: str) -> bool:
         with started_lock:
             state["started"] += 1
             if state["started"] >= 5:
                 five_started.set()
-        await asyncio.to_thread(five_started.wait, 5)
+        await asyncio.to_thread(release.wait, 5)
         return False
 
     monkeypatch.setattr("app.api.auth.verify_password_async", slow_verify)
@@ -346,7 +411,13 @@ def test_concurrent_logins_cannot_bypass_account_lockout_budget(auth_app, monkey
         return _login(client, "alice@example.com", "wrong-password").status_code
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        statuses = list(pool.map(attempt, range(workers)))
+        futures = [pool.submit(attempt, i) for i in range(workers)]
+        assert five_started.wait(5)
+        # Let the other requests hit the limiter while the first five are still
+        # in flight, before any failure has been recorded.
+        time.sleep(0.5)
+        release.set()
+        statuses = [future.result(timeout=10) for future in futures]
 
     # Only AUTH_MAX_FAILED_LOGINS (5) verifications may be admitted; the rest
     # are rejected before spending scrypt work or adding guesses.
