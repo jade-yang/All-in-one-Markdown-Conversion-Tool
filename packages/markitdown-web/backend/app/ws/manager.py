@@ -68,14 +68,17 @@ class WSManager:
         effective_user_id = user_id if user_id is not None else owner_id
         if not self._reserve(owner_id, effective_user_id, client_ip):
             return False
-        try:
-            await ws.accept()
-        except Exception:
-            self._release(ws)
-            raise
         self._owners[ws] = owner_id
         self._users[ws] = effective_user_id
         self._ips[ws] = client_ip
+        try:
+            await ws.accept()
+        except BaseException:
+            # accept() may be cancelled (e.g. client disconnect during the
+            # handshake). Roll back the reservation for all BaseExceptions,
+            # not just Exception, so quota cannot leak.
+            self._release(ws)
+            raise
         self.connections.setdefault(task_id, []).append(ws)
         return True
 

@@ -279,6 +279,45 @@ def test_websocket_connection_caps_prioritize_user_and_tenant_over_ip():
         manager.disconnect("task", second)
 
 
+def test_websocket_manager_releases_quota_when_accept_is_cancelled():
+    manager = WSManager()
+    cancelled = AsyncMock()
+    cancelled.accept.side_effect = asyncio.CancelledError
+    replacement = AsyncMock()
+    with patch.object(
+        ws_manager_module, "WS_MAX_CONNECTIONS_PER_OWNER", 1
+    ), patch.object(ws_manager_module, "WS_MAX_CONNECTIONS_PER_USER", 1), patch.object(
+        ws_manager_module, "WS_MAX_CONNECTIONS_PER_IP", 1
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(
+                manager.connect(
+                    "task",
+                    cancelled,
+                    owner_id="owner",
+                    user_id="user",
+                    client_ip="198.51.100.7",
+                )
+            )
+        assert manager._owner_counts == {}
+        assert manager._user_counts == {}
+        assert manager._ip_counts == {}
+        assert manager._owners == {}
+        assert manager._users == {}
+        assert manager._ips == {}
+        assert manager.connections == {}
+        assert asyncio.run(
+            manager.connect(
+                "task",
+                replacement,
+                owner_id="owner",
+                user_id="user",
+                client_ip="198.51.100.7",
+            )
+        )
+        manager.disconnect("task", replacement)
+
+
 def test_conversion_worker_timeout_is_mapped(tmp_path):
     class FakeClient:
         async def __aenter__(self):
