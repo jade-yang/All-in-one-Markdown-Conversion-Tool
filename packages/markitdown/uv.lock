@@ -700,14 +700,14 @@ wheels = [
 
 [[package]]
 name = "mammoth"
-version = "1.11.0"
+version = "1.13.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cobble" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ed/3c/a58418d2af00f2da60d4a51e18cd0311307b72d48d2fffec36a97b4a5e44/mammoth-1.11.0.tar.gz", hash = "sha256:a0f59e442f34d5b6447f4b0999306cbf3e67aaabfa8cb516f878fb1456744637", size = 53142, upload-time = "2025-09-19T10:35:20.373Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/01/a930a35bdf5701c23d54a37b3380a5f3277faf441d7ee5da29dda1e9d934/mammoth-1.13.1.tar.gz", hash = "sha256:a3f3b8e91922f3ab29b231e56df7be4a42c5a3069c603200fa3f324e02e11e70", size = 54117, upload-time = "2026-12-05T19:48:27.68Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ca/54/2e39566a131b13f6d8d193f974cb6a34e81bb7cc2fa6f7e03de067b36588/mammoth-1.11.0-py2.py3-none-any.whl", hash = "sha256:c077ab0d450bd7c0c6ecd529a23bf7e0fa8190c929e28998308ff4eada3f063b", size = 54752, upload-time = "2025-09-19T10:35:18.699Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/05/f387510bca370a9f1063ba63f63ac86e14b16234193b87674e1c2066e371/mammoth-1.13.1-py2.py3-none-any.whl", hash = "sha256:adfcdd5c9a47117f00738ad1bedeba4f6500c0088b02b06d41380a5c8c8b4a91", size = 55305, upload-time = "2026-12-05T19:48:26.521Z" },
 ]
 
 [[package]]
@@ -805,8 +805,8 @@ requires-dist = [
     { name = "lxml", marker = "extra == 'all'" },
     { name = "lxml", marker = "extra == 'docx'" },
     { name = "magika", specifier = "~=0.6.1" },
-    { name = "mammoth", marker = "extra == 'all'", specifier = "~=1.11.0" },
-    { name = "mammoth", marker = "extra == 'docx'", specifier = "~=1.11.0" },
+    { name = "mammoth", marker = "extra == 'all'", specifier = "~=1.13.0" },
+    { name = "mammoth", marker = "extra == 'docx'", specifier = "~=1.13.0" },
     { name = "markdownify" },
     { name = "olefile", marker = "extra == 'all'" },
     { name = "olefile", marker = "extra == 'outlook'" },
@@ -828,7 +828,7 @@ requires-dist = [
     { name = "speechrecognition", marker = "extra == 'audio-transcription'" },
     { name = "xlrd", marker = "extra == 'all'" },
     { name = "xlrd", marker = "extra == 'xls'" },
-    { name = "youtube-transcript-api", marker = "extra == 'all'", specifier = "~=1.0.0" },
+    { name = "youtube-transcript-api", marker = "extra == 'all'", specifier = "~=1.2.0" },
     { name = "youtube-transcript-api", marker = "extra == 'youtube-transcription'" },
 ]
 provides-extras = ["all", "audio-transcription", "az-content-understanding", "az-doc-intel", "docx", "outlook", "pdf", "pptx", "xls", "xlsx", "youtube-transcription"]
@@ -1523,13 +1523,13 @@ wheels = [
 
 [[package]]
 name = "youtube-transcript-api"
-version = "1.0.3"
+version = "1.2.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "defusedxml" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b0/32/f60d87a99c05a53604c58f20f670c7ea6262b55e0bbeb836ffe4550b248b/youtube_transcript_api-1.0.3.tar.gz", hash = "sha256:902baf90e7840a42e1e148335e09fe5575dbff64c81414957aea7038e8a4db46", size = 2153252, upload-time = "2025-03-25T18:14:21.119Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fa/40/ef192655a268084853b2f196b5770e97566c7ada51864a2a303f06ca6585/youtube_transcript_api-1.2.6.tar.gz", hash = "sha256:5a31850bdf394ef3679c0356d681053e6f96d79fd93febdb9c8e32e69bd741a1", size = 471285, upload-time = "2026-12-03T12:10:49.685Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f0/44/40c03bb0f8bddfb9d2beff2ed31641f52d96c287ba881d20e0c074784ac2/youtube_transcript_api-1.0.3-py3-none-any.whl", hash = "sha256:d1874e57de65cf14c9d7d09b2b37c814d6287fa0e770d4922c4cd32a5b3f6c47", size = 2169911, upload-time = "2025-03-25T18:14:19.416Z" },
+    { url = "https://files.pythonhosted.org/packages/22/7f/97ecdc6b79c12e0291382b925e228cbb654b3c4b4fffd6b391afe7fcb893/youtube_transcript_api-1.2.6-py3-none-any.whl", hash = "sha256:64d7229a1804cb217dc968e5388d178db59adb92c091867eb4b86f0a845d4fd5", size = 486277, upload-time = "2026-12-03T12:10:48.57Z" },
 ]
