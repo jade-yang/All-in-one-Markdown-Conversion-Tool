@@ -106,12 +106,12 @@ def test_remote_http_uses_safe_downloader_and_stream_conversion(monkeypatch):
 def test_remote_app_requires_auth_token():
     server = mcp_main.create_mcp_server(remote_mode=True)
     with pytest.raises(ValueError, match="requires"):
-        mcp_main.create_starlette_app(server._mcp_server, auth_token="")
+        mcp_main.create_starlette_app(server._lowlevel_server, auth_token="")
 
 
 def test_remote_app_debug_is_always_disabled():
     server = mcp_main.create_mcp_server(remote_mode=True)
     app = mcp_main.create_starlette_app(
-        server._mcp_server, auth_token="secret-token"
+        server._lowlevel_server, auth_token="secret-token"
     )
     assert app.debug is False

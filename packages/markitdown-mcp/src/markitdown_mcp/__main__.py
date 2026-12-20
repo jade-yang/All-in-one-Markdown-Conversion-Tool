@@ -8,7 +8,7 @@ import sys
 from collections.abc import AsyncIterator
 from urllib.parse import urlsplit
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.sse import SseServerTransport
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from markitdown import MarkItDown, StreamInfo
@@ -81,8 +81,8 @@ def _convert_uri(uri: str, *, remote_mode: bool) -> str:
     return MarkItDown(enable_plugins=check_plugins_enabled()).convert_uri(uri).markdown
 
 
-def create_mcp_server(*, remote_mode: bool = False) -> FastMCP:
-    server = FastMCP("markitdown")
+def create_mcp_server(*, remote_mode: bool = False) -> MCPServer:
+    server = MCPServer("markitdown")
 
     @server.tool()
     async def convert_to_markdown(uri: str):
@@ -209,7 +209,9 @@ def main():
                 file=sys.stderr,
             )
         server = create_mcp_server(remote_mode=True)
-        starlette_app = create_starlette_app(server._mcp_server, auth_token=auth_token)
+        starlette_app = create_starlette_app(
+            server._lowlevel_server, auth_token=auth_token
+        )
         uvicorn.run(starlette_app, host=host, port=args.port or 3001)
     else:
         create_mcp_server(remote_mode=False).run()
