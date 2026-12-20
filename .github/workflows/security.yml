@@ -51,7 +51,7 @@ jobs:
           generate_one() {
             uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements "$1" \
               --sv 1.6 --of json --output-reproducible --mc-type application \
-              --output "sbom/$2.cdx.json" --validate
+              --output-file "sbom/$2.cdx.json" --validate
           }
           generate_one packages/markitdown/requirements.lock markitdown
           generate_one packages/markitdown-mcp/requirements.lock markitdown-mcp
@@ -101,16 +101,16 @@ jobs:
         continue-on-error: true
         working-directory: packages/markitdown-web/frontend
         run: |
-          mkdir -p ../../sbom
+          mkdir -p ../../../sbom
           set +e
-          npm audit --audit-level=high --json > ../../sbom/frontend-cve.json
+          npm audit --audit-level=high --json > ../../../sbom/frontend-cve.json
           status=$?
           set -e
           exit "$status"
       - name: Generate frontend CycloneDX SBOM
         working-directory: packages/markitdown-web/frontend
         run: |
-          mkdir -p ../../sbom
+          mkdir -p ../../../sbom
           npx --yes \
             --package @cyclonedx/cyclonedx-npm@7.0.1 \
             --package ajv@8 \
@@ -118,7 +118,7 @@ jobs:
             --package ajv-formats-draft2019@1.6.1 \
             cyclonedx-npm \
             --package-lock-only --sv 1.6 --of JSON --output-reproducible \
-            --output-file ../../sbom/frontend.cdx.json --validate
+            --output-file ../../../sbom/frontend.cdx.json --validate
       - name: Validate frontend SBOM
         run: |
           node - <<'JS'
