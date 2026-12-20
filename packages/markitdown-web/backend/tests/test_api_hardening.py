@@ -194,6 +194,19 @@ def test_inner_nginx_passes_outer_client_ip_without_appending_gateway():
         assert "proxy_set_header X-Forwarded-Proto $forwarded_proto;" in content
 
 
+def test_nginx_adds_auth_rate_limiting():
+    root = Path(__file__).resolve().parents[4]
+    for relative_path in (
+        "packages/markitdown-web/nginx/nginx.conf",
+        "packages/markitdown-web/frontend/nginx.conf",
+    ):
+        content = (root / relative_path).read_text(encoding="utf-8")
+        assert "limit_req_zone $client_ip_key zone=auth_limit:10m" in content
+        assert "location ~ ^/api/v1/auth/(login|register)/?$" in content
+        assert "limit_req zone=auth_limit burst=10 nodelay;" in content
+        assert "limit_req_status 429;" in content
+
+
 def test_frontend_lockfile_uses_only_the_official_npm_registry():
     import json
     from urllib.parse import urlsplit

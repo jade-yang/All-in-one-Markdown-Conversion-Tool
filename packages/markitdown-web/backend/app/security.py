@@ -8,6 +8,7 @@ import ipaddress
 import os
 import re
 import secrets
+import weakref
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from typing import Optional
@@ -17,7 +18,7 @@ from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .config import AUTH_COOKIE_NAME, AUTH_SESSION_TTL_DAYS
+from .config import AUTH_COOKIE_NAME, AUTH_HASH_MAX_CONCURRENCY, AUTH_SESSION_TTL_DAYS
 from .db.auth import authenticate_session, get_session
 
 OWNER_COOKIE_NAME = "markitdown_owner"
@@ -165,6 +166,35 @@ def verify_password(password: str, encoded: str) -> bool:
         return secrets.compare_digest(actual, expected)
     except (ValueError, TypeError):
         return False
+
+
+# scrypt is CPU- and memory-hard; run it off the event loop on a bounded pool
+# so concurrent login/registration bursts cannot stall or exhaust the worker.
+_PASSWORD_HASH_SEMAPHORES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _password_hash_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    semaphore = _PASSWORD_HASH_SEMAPHORES.get(loop)
+    if semaphore is None:
+        semaphore = asyncio.Semaphore(AUTH_HASH_MAX_CONCURRENCY)
+        _PASSWORD_HASH_SEMAPHORES[loop] = semaphore
+    return semaphore
+
+
+async def _run_password_work(function, *args):
+    async with _password_hash_semaphore():
+        return await asyncio.to_thread(function, *args)
+
+
+async def hash_password_async(password: str) -> str:
+    return await _run_password_work(hash_password, password)
+
+
+async def verify_password_async(password: str, encoded: str) -> bool:
+    return await _run_password_work(verify_password, password, encoded)
 
 
 def new_session_token() -> str:

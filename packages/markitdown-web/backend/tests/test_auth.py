@@ -1,13 +1,25 @@
+import asyncio
+import threading
+import time
 from pathlib import Path
 
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from app import security
 from app.api.auth import router as auth_router
 from app.db import auth as auth_db
 from app.db import database as db
 from app.security import AuthMiddleware, hash_password, require_auth, verify_password
+from app.services import auth_limiter
+
+
+@pytest.fixture(autouse=True)
+def _reset_auth_limiter():
+    auth_limiter.reset_auth_limits()
+    yield
+    auth_limiter.reset_auth_limits()
 
 
 @pytest.fixture
@@ -44,6 +56,45 @@ def test_password_hashing_is_salted_and_verifiable():
     assert verify_password("correct-horse-battery", first)
     assert not verify_password("wrong-password", first)
     assert not verify_password("correct-horse-battery", "invalid")
+
+
+def test_password_hashing_is_off_loop_and_concurrency_bounded(monkeypatch):
+    monkeypatch.setattr(security, "AUTH_HASH_MAX_CONCURRENCY", 2)
+    lock = threading.Lock()
+    state = {"active": 0, "peak": 0}
+
+    def slow_hash(password: str) -> str:
+        with lock:
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        time.sleep(0.05)
+        with lock:
+            state["active"] -= 1
+        return f"hash:{password}"
+
+    monkeypatch.setattr(security, "hash_password", slow_hash)
+
+    async def scenario():
+        ticks = 0
+
+        async def ticker():
+            nonlocal ticks
+            for _ in range(10):
+                await asyncio.sleep(0.01)
+                ticks += 1
+
+        hashes, _ = await asyncio.gather(
+            asyncio.gather(
+                *(security.hash_password_async(str(i)) for i in range(4))
+            ),
+            ticker(),
+        )
+        return hashes, ticks
+
+    hashes, ticks = asyncio.run(scenario())
+    assert hashes == [f"hash:{i}" for i in range(4)]
+    assert state["peak"] == 2
+    assert ticks == 10
 
 
 def test_register_login_me_and_logout(auth_app):
@@ -115,3 +166,93 @@ def test_expired_sessions_are_removed(auth_app):
     conn.close()
     assert auth_db.delete_expired_sessions() == 1
     assert client.get("/api/v1/protected").status_code == 401
+
+
+def test_failed_logins_trigger_account_lockout_with_retry_after(auth_app):
+    client = TestClient(auth_app)
+    assert _register(client, "alice@example.com").status_code == 201
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    for _ in range(5):
+        response = client.post(
+            "/api/v1/auth/login",
+            json={"email": "alice@example.com", "password": "wrong-password"},
+        )
+        assert response.status_code == 401
+    locked = client.post(
+        "/api/v1/auth/login",
+        json={"email": "alice@example.com", "password": "correct-horse-battery"},
+    )
+    assert locked.status_code == 429
+    assert int(locked.headers["Retry-After"]) >= 1
+
+
+def test_successful_login_resets_failed_attempt_counter(auth_app):
+    client = TestClient(auth_app)
+    assert _register(client, "alice@example.com").status_code == 201
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    for _ in range(4):
+        assert (
+            client.post(
+                "/api/v1/auth/login",
+                json={"email": "alice@example.com", "password": "wrong-password"},
+            ).status_code
+            == 401
+        )
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "alice@example.com", "password": "correct-horse-battery"},
+        ).status_code
+        == 200
+    )
+    for _ in range(4):
+        assert (
+            client.post(
+                "/api/v1/auth/login",
+                json={"email": "alice@example.com", "password": "wrong-password"},
+            ).status_code
+            == 401
+        )
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "alice@example.com", "password": "correct-horse-battery"},
+        ).status_code
+        == 200
+    )
+
+
+def test_registration_is_rate_limited_per_ip(auth_app, monkeypatch):
+    monkeypatch.setattr(auth_limiter, "AUTH_REGISTER_IP_LIMIT", 1)
+    client = TestClient(auth_app)
+    assert _register(client, "alice@example.com").status_code == 201
+    limited = _register(client, "bob@example.com")
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) >= 1
+
+
+def test_login_rotates_and_revokes_presented_session(auth_app):
+    client = TestClient(auth_app)
+    registered = _register(client, "alice@example.com")
+    assert registered.status_code == 201
+    old_token = registered.json()["access_token"]
+    rotated = client.post(
+        "/api/v1/auth/login",
+        json={"email": "alice@example.com", "password": "correct-horse-battery"},
+    )
+    assert rotated.status_code == 200
+    new_token = rotated.json()["access_token"]
+    assert new_token != old_token
+    fresh = TestClient(auth_app)
+    assert (
+        fresh.get(
+            "/api/v1/protected", headers={"Authorization": f"Bearer {old_token}"}
+        ).status_code
+        == 401
+    )
+    assert (
+        fresh.get(
+            "/api/v1/protected", headers={"Authorization": f"Bearer {new_token}"}
+        ).status_code
+        == 200
+    )

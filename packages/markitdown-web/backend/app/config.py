@@ -92,6 +92,14 @@ DOCS_ENABLED = _bool_env("DOCS_ENABLED", False)
 REGISTRATION_ENABLED = _bool_env("REGISTRATION_ENABLED", True)
 AUTH_SESSION_TTL_DAYS = _positive_int_env("AUTH_SESSION_TTL_DAYS", 30)
 AUTH_COOKIE_NAME = "markitdown_session"
+AUTH_HASH_MAX_CONCURRENCY = _positive_int_env("AUTH_HASH_MAX_CONCURRENCY", 2)
+AUTH_MAX_FAILED_LOGINS = _positive_int_env("AUTH_MAX_FAILED_LOGINS", 5)
+AUTH_FAILURE_WINDOW_SECONDS = _positive_int_env("AUTH_FAILURE_WINDOW_SECONDS", 900)
+AUTH_LOCKOUT_BASE_SECONDS = _positive_int_env("AUTH_LOCKOUT_BASE_SECONDS", 60)
+AUTH_LOCKOUT_MAX_SECONDS = _positive_int_env("AUTH_LOCKOUT_MAX_SECONDS", 900)
+AUTH_IP_WINDOW_SECONDS = _positive_int_env("AUTH_IP_WINDOW_SECONDS", 900)
+AUTH_LOGIN_IP_LIMIT = _positive_int_env("AUTH_LOGIN_IP_LIMIT", 30)
+AUTH_REGISTER_IP_LIMIT = _positive_int_env("AUTH_REGISTER_IP_LIMIT", 10)
 
 # Same-origin deployments need no CORS allowlist. Cross-origin clients must be
 # opted in explicitly with exact origins; wildcards and credentials in URLs are
