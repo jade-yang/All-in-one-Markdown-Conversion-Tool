@@ -12,6 +12,7 @@ from ..db import auth as auth_db
 from ..security import (
     DUMMY_PASSWORD_HASH,
     AuthContext,
+    PasswordHashSaturated,
     clear_session_cookie,
     get_client_ip,
     hash_password_async,
@@ -107,6 +108,14 @@ def _rate_limited(exc: AuthRateLimited) -> HTTPException:
     )
 
 
+def _hash_saturated(exc: PasswordHashSaturated) -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail=exc.message,
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
+
 _REGISTRATION_ACCEPTED = (
     "If the address is not already registered, the account has been created. "
     "Please sign in."
@@ -127,7 +136,10 @@ async def register(body: RegisterRequest, request: Request):
         raise HTTPException(status_code=422, detail="Display name is required")
     # Hash unconditionally before the existence check so registering a known or
     # unknown address takes the same scrypt time and returns the same response.
-    password_hash = await hash_password_async(body.password)
+    try:
+        password_hash = await hash_password_async(body.password, priority="register")
+    except PasswordHashSaturated as exc:
+        raise _hash_saturated(exc) from exc
     try:
         auth_db.create_user_with_tenant(
             email=email,
@@ -179,6 +191,8 @@ async def login(body: LoginRequest, response: Response, request: Request):
                 )
             raise HTTPException(status_code=401, detail="Invalid email or password")
         auth_limiter.record_login_success(attempt)
+    except PasswordHashSaturated as exc:
+        raise _hash_saturated(exc) from exc
     finally:
         auth_limiter.abandon_login_attempt(attempt)
     memberships = [

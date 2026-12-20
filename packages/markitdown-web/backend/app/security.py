@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import heapq
 import ipaddress
+import logging
+import math
 import os
 import re
 import secrets
@@ -18,8 +21,17 @@ from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .config import AUTH_COOKIE_NAME, AUTH_HASH_MAX_CONCURRENCY, AUTH_SESSION_TTL_DAYS
+from .config import (
+    AUTH_COOKIE_NAME,
+    AUTH_HASH_MAX_CONCURRENCY,
+    AUTH_HASH_MAX_QUEUE,
+    AUTH_HASH_RETRY_AFTER_SECONDS,
+    AUTH_HASH_WAIT_TIMEOUT_SECONDS,
+    AUTH_SESSION_TTL_DAYS,
+)
 from .db.auth import authenticate_session, get_session
+
+logger = logging.getLogger(__name__)
 
 OWNER_COOKIE_NAME = "markitdown_owner"
 _OWNER_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -226,31 +238,182 @@ def password_needs_rehash(encoded: str) -> bool:
 
 # scrypt is CPU- and memory-hard; run it off the event loop on a bounded pool
 # so concurrent login/registration bursts cannot stall or exhaust the worker.
-_PASSWORD_HASH_SEMAPHORES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
+# Waiting requests are capped and timed out with a fast 503 instead of piling
+# up behind nginx's proxy_read_timeout; logins outrank registrations.
+_PRIORITY_LOGIN = 0
+_PRIORITY_REGISTER = 1
+
+
+class PasswordHashSaturated(Exception):
+    """Raised when the password hashing queue is full or times out."""
+
+    def __init__(
+        self,
+        retry_after: float | None = None,
+        message: str = "Authentication service is temporarily busy. Please try again shortly.",
+    ) -> None:
+        super().__init__(message)
+        if retry_after is None:
+            retry_after = AUTH_HASH_RETRY_AFTER_SECONDS
+        self.retry_after = max(1, int(math.ceil(retry_after)))
+        self.message = message
+
+
+class _PasswordHashGate:
+    def __init__(self, max_concurrency: int) -> None:
+        self.max_concurrency = max_concurrency
+        self.active = 0
+        self.waiters: list[tuple[int, int, asyncio.Future[None]]] = []
+        self._sequence = 0
+
+    def _priority(self, priority: str) -> int:
+        if priority == "login":
+            return _PRIORITY_LOGIN
+        if priority == "register":
+            return _PRIORITY_REGISTER
+        raise ValueError(f"Unknown password hash priority: {priority}")
+
+    def _low_priority_queue_limit(self) -> int:
+        return max(1, AUTH_HASH_MAX_QUEUE // 4)
+
+    def _remove_waiter(self, future: asyncio.Future[None]) -> None:
+        remaining = [item for item in self.waiters if item[2] is not future]
+        if len(remaining) != len(self.waiters):
+            self.waiters = remaining
+            heapq.heapify(self.waiters)
+
+    def _dispatch(self) -> None:
+        while self.active < self.max_concurrency and self.waiters:
+            _, _, future = heapq.heappop(self.waiters)
+            if future.done():
+                continue
+            self.active += 1
+            future.set_result(None)
+
+    async def acquire(self, *, priority: str) -> None:
+        prio = self._priority(priority)
+        if self.active < self.max_concurrency and not self.waiters:
+            self.active += 1
+            return
+        if prio == _PRIORITY_REGISTER:
+            low_waiting = sum(
+                1 for item in self.waiters if item[0] == _PRIORITY_REGISTER
+            )
+            if (
+                low_waiting >= self._low_priority_queue_limit()
+                or len(self.waiters) >= AUTH_HASH_MAX_QUEUE
+            ):
+                logger.warning(
+                    "Password hash queue saturated priority=%s reason=register_queue_full "
+                    "active=%s waiters=%s max_queue=%s retry_after=%ss",
+                    priority,
+                    self.active,
+                    len(self.waiters),
+                    AUTH_HASH_MAX_QUEUE,
+                    PasswordHashSaturated().retry_after,
+                )
+                raise PasswordHashSaturated()
+        elif len(self.waiters) >= AUTH_HASH_MAX_QUEUE:
+            logger.warning(
+                "Password hash queue saturated priority=%s reason=login_queue_full "
+                "active=%s waiters=%s max_queue=%s retry_after=%ss",
+                priority,
+                self.active,
+                len(self.waiters),
+                AUTH_HASH_MAX_QUEUE,
+                PasswordHashSaturated().retry_after,
+            )
+            raise PasswordHashSaturated()
+
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[None] = loop.create_future()
+        self._sequence += 1
+        heapq.heappush(self.waiters, (prio, self._sequence, future))
+        timeout = AUTH_HASH_WAIT_TIMEOUT_SECONDS
+        try:
+            await asyncio.wait_for(future, timeout=timeout)
+        except (asyncio.TimeoutError, TimeoutError):
+            if future.done() and not future.cancelled():
+                self.release()
+            else:
+                self._remove_waiter(future)
+            logger.warning(
+                "Password hash queue wait timed out priority=%s timeout=%ss "
+                "active=%s waiters=%s retry_after=%ss",
+                priority,
+                timeout,
+                self.active,
+                len(self.waiters),
+                PasswordHashSaturated().retry_after,
+            )
+            raise PasswordHashSaturated() from None
+        except BaseException:
+            if future.done() and not future.cancelled():
+                self.release()
+            else:
+                self._remove_waiter(future)
+            raise
+
+    def release(self) -> None:
+        if self.active > 0:
+            self.active -= 1
+        self._dispatch()
+
+
+_PASSWORD_HASH_GATES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _PasswordHashGate]" = (
     weakref.WeakKeyDictionary()
 )
 
 
-def _password_hash_semaphore() -> asyncio.Semaphore:
+def _password_hash_gate() -> _PasswordHashGate:
     loop = asyncio.get_running_loop()
-    semaphore = _PASSWORD_HASH_SEMAPHORES.get(loop)
-    if semaphore is None:
-        semaphore = asyncio.Semaphore(AUTH_HASH_MAX_CONCURRENCY)
-        _PASSWORD_HASH_SEMAPHORES[loop] = semaphore
-    return semaphore
+    gate = _PASSWORD_HASH_GATES.get(loop)
+    if gate is None:
+        gate = _PasswordHashGate(AUTH_HASH_MAX_CONCURRENCY)
+        _PASSWORD_HASH_GATES[loop] = gate
+    return gate
 
 
-async def _run_password_work(function, *args):
-    async with _password_hash_semaphore():
-        return await asyncio.to_thread(function, *args)
+def _release_hash_slot_when_done(task: asyncio.Task, gate: _PasswordHashGate) -> None:
+    if not task.cancelled():
+        try:
+            task.exception()
+        except BaseException:
+            pass
+    gate.release()
 
 
-async def hash_password_async(password: str) -> str:
-    return await _run_password_work(hash_password, password)
+async def _run_password_work(priority: str, function, *args):
+    gate = _password_hash_gate()
+    await gate.acquire(priority=priority)
+    task = asyncio.ensure_future(asyncio.to_thread(function, *args))
+    try:
+        result = await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # A worker thread cannot be cancelled; hold the slot until it exits so
+        # cancelled requests do not let scrypt concurrency exceed its memory cap.
+        if task.done():
+            gate.release()
+        else:
+            task.add_done_callback(
+                lambda finished: _release_hash_slot_when_done(finished, gate)
+            )
+        raise
+    except BaseException:
+        gate.release()
+        raise
+    gate.release()
+    return result
 
 
-async def verify_password_async(password: str, encoded: str) -> bool:
-    return await _run_password_work(verify_password, password, encoded)
+async def hash_password_async(password: str, *, priority: str = "login") -> str:
+    return await _run_password_work(priority, hash_password, password)
+
+
+async def verify_password_async(
+    password: str, encoded: str, *, priority: str = "login"
+) -> bool:
+    return await _run_password_work(priority, verify_password, password, encoded)
 
 
 def new_session_token() -> str:

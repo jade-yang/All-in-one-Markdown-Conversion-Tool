@@ -152,6 +152,139 @@ def test_password_hashing_is_off_loop_and_concurrency_bounded(monkeypatch):
     assert ticks == 10
 
 
+def _blocking_hash_pair():
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_hash(password: str) -> str:
+        if password == "active":
+            started.set()
+            release.wait(5)
+        return f"hash:{password}"
+
+    return fake_hash, started, release
+
+
+def test_password_hash_queue_rejects_saturation_with_retry_after(monkeypatch):
+    monkeypatch.setattr(security, "AUTH_HASH_MAX_CONCURRENCY", 1)
+    monkeypatch.setattr(security, "AUTH_HASH_MAX_QUEUE", 1)
+    monkeypatch.setattr(security, "AUTH_HASH_WAIT_TIMEOUT_SECONDS", 1.0)
+    fake_hash, started, release = _blocking_hash_pair()
+    calls: list[str] = []
+
+    def recording_hash(password: str) -> str:
+        calls.append(password)
+        return fake_hash(password)
+
+    monkeypatch.setattr(security, "hash_password", recording_hash)
+
+    async def scenario():
+        first = asyncio.create_task(security.hash_password_async("active"))
+        await asyncio.to_thread(started.wait, 5)
+        second = asyncio.create_task(security.hash_password_async("queued"))
+        await asyncio.sleep(0.02)
+        with pytest.raises(security.PasswordHashSaturated) as exc_info:
+            await security.hash_password_async("rejected")
+        assert exc_info.value.retry_after == 2
+        release.set()
+        assert await first == "hash:active"
+        assert await second == "hash:queued"
+
+    asyncio.run(scenario())
+    assert calls == ["active", "queued"]
+
+
+def test_password_hash_queue_wait_times_out(monkeypatch):
+    monkeypatch.setattr(security, "AUTH_HASH_MAX_CONCURRENCY", 1)
+    monkeypatch.setattr(security, "AUTH_HASH_MAX_QUEUE", 4)
+    monkeypatch.setattr(security, "AUTH_HASH_WAIT_TIMEOUT_SECONDS", 0.05)
+    fake_hash, started, release = _blocking_hash_pair()
+    monkeypatch.setattr(security, "hash_password", fake_hash)
+
+    async def scenario():
+        first = asyncio.create_task(security.hash_password_async("active"))
+        await asyncio.to_thread(started.wait, 5)
+        loop = asyncio.get_running_loop()
+        before = loop.time()
+        with pytest.raises(security.PasswordHashSaturated) as exc_info:
+            await security.hash_password_async("waiter")
+        elapsed = loop.time() - before
+        assert elapsed < 1.0
+        assert exc_info.value.retry_after == 2
+        release.set()
+        assert await first == "hash:active"
+
+    asyncio.run(scenario())
+
+
+def test_password_hash_queue_prioritizes_login_and_degrades_register(monkeypatch):
+    monkeypatch.setattr(security, "AUTH_HASH_MAX_CONCURRENCY", 1)
+    monkeypatch.setattr(security, "AUTH_HASH_MAX_QUEUE", 2)
+    monkeypatch.setattr(security, "AUTH_HASH_WAIT_TIMEOUT_SECONDS", 2.0)
+    order: list[str] = []
+    order_lock = threading.Lock()
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_hash(password: str) -> str:
+        with order_lock:
+            order.append(f"hash:{password}")
+        if password == "active":
+            started.set()
+            release.wait(5)
+        return f"hash:{password}"
+
+    def fake_verify(password: str, encoded: str) -> bool:
+        with order_lock:
+            order.append(f"verify:{password}")
+        return False
+
+    monkeypatch.setattr(security, "hash_password", fake_hash)
+    monkeypatch.setattr(security, "verify_password", fake_verify)
+
+    async def scenario():
+        active = asyncio.create_task(
+            security.hash_password_async("active", priority="register")
+        )
+        await asyncio.to_thread(started.wait, 5)
+        queued_register = asyncio.create_task(
+            security.hash_password_async("register-wait", priority="register")
+        )
+        await asyncio.sleep(0.02)
+        with pytest.raises(security.PasswordHashSaturated):
+            await security.hash_password_async("register-degraded", priority="register")
+        queued_login = asyncio.create_task(
+            security.verify_password_async("login-wait", "encoded")
+        )
+        await asyncio.sleep(0.02)
+        release.set()
+        await asyncio.gather(active, queued_register, queued_login)
+
+    asyncio.run(scenario())
+    assert order == [
+        "hash:active",
+        "verify:login-wait",
+        "hash:register-wait",
+    ]
+
+
+def test_auth_hash_saturation_returns_503_with_retry_after(auth_app, monkeypatch):
+    client = TestClient(auth_app)
+
+    async def saturated(*args, **kwargs):
+        raise security.PasswordHashSaturated()
+
+    monkeypatch.setattr("app.api.auth.hash_password_async", saturated)
+    monkeypatch.setattr("app.api.auth.verify_password_async", saturated)
+    register = _register(client, "alice@example.com")
+    assert register.status_code == 503
+    assert register.headers["Retry-After"] == "2"
+    login = _login(client, "alice@example.com", "wrong-password")
+    assert login.status_code == 503
+    assert login.headers["Retry-After"] == "2"
+    assert all(state.in_flight == 0 for state in auth_limiter._accounts.values())
+
+
 def test_register_login_me_and_logout(auth_app):
     client = TestClient(auth_app)
     response = _register(client, "alice@example.com")
