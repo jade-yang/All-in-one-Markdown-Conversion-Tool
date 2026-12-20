@@ -114,7 +114,9 @@ def save_task(
     conn.close()
 
 
-def update_task_result(task_id, status, markdown_text, markdown_length, error_message=None):
+def update_task_result(
+    task_id, status, markdown_text, markdown_length, error_message=None
+):
     # Persist only a bounded preview. The full Markdown text is already saved
     # to the results directory and served from disk; storing it here would bloat
     # the database and make every completed task's write path O(megabytes).
@@ -272,7 +274,9 @@ def list_all_task_ids() -> set[str]:
     """All task ids currently in the database (orphan-sweep reference set)."""
     conn = get_db()
     try:
-        return {row["task_id"] for row in conn.execute("SELECT task_id FROM conversions")}
+        return {
+            row["task_id"] for row in conn.execute("SELECT task_id FROM conversions")
+        }
     finally:
         conn.close()
 

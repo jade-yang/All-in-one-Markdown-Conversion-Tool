@@ -57,7 +57,15 @@ def build_epub(path: Path, n_chapters=40):
   <spine>{chr(10).join(spine)}</spine>
 </package>"""
 
-    filler = ["conversion", "markdown", "text", "document", "chapter", "paragraph", "reader"]
+    filler = [
+        "conversion",
+        "markdown",
+        "text",
+        "document",
+        "chapter",
+        "paragraph",
+        "reader",
+    ]
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
         z.writestr("META-INF/container.xml", container)
@@ -135,7 +143,9 @@ class LargeEpubIntegrationTest(unittest.TestCase):
                 self.assertEqual(row["status"], "completed")
                 self.assertIsNone(row["markdown_full"], "markdown_full should be NULL")
                 self.assertIsNotNone(row["markdown_preview"])
-                self.assertLessEqual(len(row["markdown_preview"]), db_mod.RESULT_PREVIEW_LIMIT)
+                self.assertLessEqual(
+                    len(row["markdown_preview"]), db_mod.RESULT_PREVIEW_LIMIT
+                )
                 self.assertEqual(row["markdown_length"], len(full_text))
 
                 # 3. Content endpoint returns bounded slices
@@ -143,10 +153,14 @@ class LargeEpubIntegrationTest(unittest.TestCase):
 
                 req = Request(
                     {
-                        "type": "http", "method": "GET", "path": "/api/v1/convert/x/content",
-                        "raw_path": b"/api/v1/convert/x/content", "query_string": b"",
+                        "type": "http",
+                        "method": "GET",
+                        "path": "/api/v1/convert/x/content",
+                        "raw_path": b"/api/v1/convert/x/content",
+                        "query_string": b"",
                         "headers": [],
-                        "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8000),
+                        "client": ("127.0.0.1", 50000),
+                        "server": ("127.0.0.1", 8000),
                         "scheme": "http",
                         "state": {"auth": PRINCIPAL},
                     }

@@ -7,7 +7,15 @@ import zipfile
 from pathlib import Path
 
 TEXT_EXTENSIONS = {
-    ".txt", ".md", ".json", ".jsonl", ".html", ".htm", ".csv", ".ipynb", ".rss"
+    ".txt",
+    ".md",
+    ".json",
+    ".jsonl",
+    ".html",
+    ".htm",
+    ".csv",
+    ".ipynb",
+    ".rss",
 }
 ZIP_EXTENSIONS = {".docx", ".xlsx", ".pptx", ".epub", ".zip"}
 
@@ -62,13 +70,20 @@ def _validate_zip(path: Path, extension: str) -> None:
             if extension in {".docx", ".xlsx", ".pptx"}:
                 if "[Content_Types].xml" not in names:
                     _reject("Office 容器缺少 [Content_Types].xml")
-                required_prefix = {".docx": "word/", ".xlsx": "xl/", ".pptx": "ppt/"}[extension]
+                required_prefix = {".docx": "word/", ".xlsx": "xl/", ".pptx": "ppt/"}[
+                    extension
+                ]
                 if not any(name.startswith(required_prefix) for name in names):
                     _reject("Office 容器内容与扩展名不匹配")
             elif extension == ".epub":
                 try:
                     mimetype = archive.read("mimetype").decode("ascii")
-                except (KeyError, UnicodeDecodeError, RuntimeError, NotImplementedError):
+                except (
+                    KeyError,
+                    UnicodeDecodeError,
+                    RuntimeError,
+                    NotImplementedError,
+                ):
                     _reject("EPUB 容器缺少有效的 mimetype 文件")
                 if mimetype != "application/epub+zip":
                     _reject("EPUB mimetype 不正确")

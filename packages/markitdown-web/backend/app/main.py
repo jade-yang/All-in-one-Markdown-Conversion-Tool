@@ -106,9 +106,7 @@ async def websocket_endpoint(ws: WebSocket, task_id: str):
         await ws.close(code=1008)
         return
 
-    task = await asyncio.to_thread(
-        get_task_status, task_id, tenant_id=auth.tenant_id
-    )
+    task = await asyncio.to_thread(get_task_status, task_id, tenant_id=auth.tenant_id)
     if not task:
         await ws.close(code=1008)
         return
@@ -123,27 +121,39 @@ async def websocket_endpoint(ws: WebSocket, task_id: str):
 
     try:
         if task["status"] == "completed":
-            await ws.send_text(json.dumps({
-                "event": "completed",
-                "task_id": task_id,
-                "length": task.get("markdown_length", 0),
-                "message": "转换已完成",
-            }))
+            await ws.send_text(
+                json.dumps(
+                    {
+                        "event": "completed",
+                        "task_id": task_id,
+                        "length": task.get("markdown_length", 0),
+                        "message": "转换已完成",
+                    }
+                )
+            )
             await ws.close(code=1000)
             return
         if task["status"] == "failed":
-            await ws.send_text(json.dumps({
-                "event": "failed",
-                "error": task.get("error_message", "未知错误"),
-                "message": "转换失败",
-            }))
+            await ws.send_text(
+                json.dumps(
+                    {
+                        "event": "failed",
+                        "error": task.get("error_message", "未知错误"),
+                        "message": "转换失败",
+                    }
+                )
+            )
             await ws.close(code=1000)
             return
         if task["status"] == "processing":
-            await ws.send_text(json.dumps({
-                "event": "connected",
-                "message": "已连接，等待转换进度...",
-            }))
+            await ws.send_text(
+                json.dumps(
+                    {
+                        "event": "connected",
+                        "message": "已连接，等待转换进度...",
+                    }
+                )
+            )
 
         while True:
             try:

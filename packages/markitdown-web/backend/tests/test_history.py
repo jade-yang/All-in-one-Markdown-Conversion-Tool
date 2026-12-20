@@ -55,7 +55,9 @@ class HistoryTests(unittest.TestCase):
 
         with patch.object(history, "get_history", return_value=(legacy_rows, 1)):
             response = asyncio.run(
-                history.list_history(_request(), page=1, limit=20, format=None, principal=PRINCIPAL)
+                history.list_history(
+                    _request(), page=1, limit=20, format=None, principal=PRINCIPAL
+                )
             )
 
         self.assertEqual(response.total, 1)
@@ -81,19 +83,19 @@ class HistoryTests(unittest.TestCase):
 
         with TemporaryDirectory() as temp_dir:
             Path(temp_dir, "large-task.md").write_text("result", encoding="utf-8")
-            with patch.object(convert, "get_task_status", return_value=task), patch.object(
-                convert, "RESULTS_DIR", Path(temp_dir)
-            ):
+            with patch.object(
+                convert, "get_task_status", return_value=task
+            ), patch.object(convert, "RESULTS_DIR", Path(temp_dir)):
                 response = asyncio.run(
-                    convert.get_conversion_status(_request(), "large-task", principal=PRINCIPAL)
+                    convert.get_conversion_status(
+                        _request(), "large-task", principal=PRINCIPAL
+                    )
                 )
 
         payload = response.model_dump(exclude_none=True)
         self.assertNotIn("markdown_full", payload)
         self.assertNotIn("markdown_preview", payload)
-        self.assertEqual(
-            payload["download_url"], "/api/v1/convert/large-task/download"
-        )
+        self.assertEqual(payload["download_url"], "/api/v1/convert/large-task/download")
 
     def test_url_result_uses_fallback_download_filename(self):
         task = {
@@ -104,9 +106,9 @@ class HistoryTests(unittest.TestCase):
 
         with TemporaryDirectory() as temp_dir:
             Path(temp_dir, "url-task.md").write_text("result", encoding="utf-8")
-            with patch.object(convert, "get_task_status", return_value=task), patch.object(
-                convert, "RESULTS_DIR", Path(temp_dir)
-            ):
+            with patch.object(
+                convert, "get_task_status", return_value=task
+            ), patch.object(convert, "RESULTS_DIR", Path(temp_dir)):
                 response = asyncio.run(
                     convert.download_result(_request(), "url-task", principal=PRINCIPAL)
                 )
@@ -123,9 +125,9 @@ class HistoryTests(unittest.TestCase):
 
         with TemporaryDirectory() as temp_dir:
             Path(temp_dir, "slice-task.md").write_text(body, encoding="utf-8")
-            with patch.object(convert, "get_task_status", return_value=task), patch.object(
-                convert, "RESULTS_DIR", Path(temp_dir)
-            ):
+            with patch.object(
+                convert, "get_task_status", return_value=task
+            ), patch.object(convert, "RESULTS_DIR", Path(temp_dir)):
                 res = convert.get_content_slice(
                     _request(), "slice-task", offset=10, limit=5, principal=PRINCIPAL
                 )
@@ -139,12 +141,16 @@ class HistoryTests(unittest.TestCase):
         task = {"task_id": "slice-task", "status": "completed"}
         with TemporaryDirectory() as temp_dir:
             Path(temp_dir, "slice-task.md").write_text("x", encoding="utf-8")
-            with patch.object(convert, "get_task_status", return_value=task), patch.object(
-                convert, "RESULTS_DIR", Path(temp_dir)
-            ):
+            with patch.object(
+                convert, "get_task_status", return_value=task
+            ), patch.object(convert, "RESULTS_DIR", Path(temp_dir)):
                 with self.assertRaises(Exception):
                     convert.get_content_slice(
-                        _request(), "slice-task", offset=-1, limit=5, principal=PRINCIPAL
+                        _request(),
+                        "slice-task",
+                        offset=-1,
+                        limit=5,
+                        principal=PRINCIPAL,
                     )
 
 

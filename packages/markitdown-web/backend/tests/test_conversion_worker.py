@@ -85,7 +85,9 @@ def test_url_conversion_downloads_in_backend_and_cleans_up(tmp_path, monkeypatch
         patch.object(service_module, "save_task"),
         patch.object(service_module, "update_task_result") as update,
         patch.object(service_module.ws_manager, "send", new_callable=AsyncMock),
-        patch.object(service, "_run_worker", new_callable=AsyncMock, return_value=("preview", 15)) as run,
+        patch.object(
+            service, "_run_worker", new_callable=AsyncMock, return_value=("preview", 15)
+        ) as run,
     ):
         asyncio.run(
             service.convert_url(

@@ -199,7 +199,9 @@ class SafeHttpDownloader:
             if declared > self.max_bytes:
                 raise SafeUrlError("URL 响应超过大小限制")
 
-        content_encoding = response.getheader("Content-Encoding", "identity").strip().lower()
+        content_encoding = (
+            response.getheader("Content-Encoding", "identity").strip().lower()
+        )
         if content_encoding not in ("", "identity"):
             raise SafeUrlError("不接受压缩编码的 URL 响应")
 
@@ -228,7 +230,9 @@ class SafeHttpDownloader:
                 raise SafeUrlError("URL 下载超时")
             timeout = min(self.connect_timeout, remaining)
             connection_type = (
-                _PinnedHTTPSConnection if target.scheme == "https" else _PinnedHTTPConnection
+                _PinnedHTTPSConnection
+                if target.scheme == "https"
+                else _PinnedHTTPConnection
             )
             connection = connection_type(target, timeout)
             try:

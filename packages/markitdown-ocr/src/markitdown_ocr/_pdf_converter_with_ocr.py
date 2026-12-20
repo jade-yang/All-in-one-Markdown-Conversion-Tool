@@ -386,9 +386,7 @@ class PdfConverterWithOCR(DocumentConverter):
                             page_num,
                             type(exc).__name__,
                         )
-                        markdown_parts.append(
-                            f"*[Error processing page {page_num}]*"
-                        )
+                        markdown_parts.append(f"*[Error processing page {page_num}]*")
                         continue
 
         except Exception:
@@ -424,9 +422,7 @@ class PdfConverterWithOCR(DocumentConverter):
                             page_num,
                             type(exc).__name__,
                         )
-                        markdown_parts.append(
-                            f"*[Error processing page {page_num}]*"
-                        )
+                        markdown_parts.append(f"*[Error processing page {page_num}]*")
                         continue
                 doc.close()
             except Exception:

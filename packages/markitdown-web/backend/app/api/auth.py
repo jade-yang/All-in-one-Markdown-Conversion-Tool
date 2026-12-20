@@ -104,7 +104,9 @@ async def register(body: RegisterRequest, response: Response, request: Request):
         )
     except ValueError as exc:
         if str(exc) == "EMAIL_EXISTS":
-            raise HTTPException(status_code=409, detail="Email already registered") from exc
+            raise HTTPException(
+                status_code=409, detail="Email already registered"
+            ) from exc
         raise
     token, context = _create_login_session(identity["user_id"], identity["tenant_id"])
     set_session_cookie(response, request, token)
@@ -115,8 +117,10 @@ async def register(body: RegisterRequest, response: Response, request: Request):
 async def login(body: LoginRequest, response: Response, request: Request):
     email = _normalize_email(body.email)
     user = auth_db.get_user_by_email(email)
-    if user is None or user["status"] != "active" or not verify_password(
-        body.password, user["password_hash"]
+    if (
+        user is None
+        or user["status"] != "active"
+        or not verify_password(body.password, user["password_hash"])
     ):
         raise HTTPException(status_code=401, detail="Invalid email or password")
     memberships = [

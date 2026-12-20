@@ -214,9 +214,7 @@ class MarkItDown:
             self.register_converter(XlsConverter())
             self.register_converter(PptxConverter())
             self.register_converter(
-                AudioConverter(
-                    enable_transcription=self._audio_transcription_enabled
-                )
+                AudioConverter(enable_transcription=self._audio_transcription_enabled)
             )
             self.register_converter(ImageConverter())
             self.register_converter(IpynbConverter())
@@ -690,7 +688,9 @@ class MarkItDown:
                         file_stream.seek(cur_pos)
 
                 if res is not None:
-                    ensure_output_limit(res.text_content, parser_limits.max_output_bytes)
+                    ensure_output_limit(
+                        res.text_content, parser_limits.max_output_bytes
+                    )
                     # Normalize the content
                     res.text_content = "\n".join(
                         [line.rstrip() for line in re.split(r"\r?\n", res.text_content)]

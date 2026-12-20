@@ -69,7 +69,9 @@ def _write_download(path: Path, content: bytes) -> None:
 class ConversionWorkerClient:
     async def convert(self, task_id: str, file_path: Path) -> tuple[Path, int]:
         if len(CONVERSION_WORKER_SECRET) < 32:
-            raise RuntimeError("CONVERSION_WORKER_SECRET must be at least 32 characters")
+            raise RuntimeError(
+                "CONVERSION_WORKER_SECRET must be at least 32 characters"
+            )
         output_path = RESULTS_DIR / f"{task_id}.md"
         try:
             async with httpx.AsyncClient(
@@ -132,16 +134,28 @@ class ConvertService:
             detected_format=file_path.suffix.lower(),
         )
         logger.info("Conversion started task_id=%s source=file", task_id)
-        await ws_manager.send(task_id, "started", {
-            "message": f"开始转换 {original_filename}",
-            "filename": original_filename,
-        })
-        await ws_manager.send(task_id, "detecting", {
-            "message": f"检测文件类型: {file_path.suffix.lower()}",
-        })
-        await ws_manager.send(task_id, "converting", {
-            "message": "正在提取文本内容...",
-        })
+        await ws_manager.send(
+            task_id,
+            "started",
+            {
+                "message": f"开始转换 {original_filename}",
+                "filename": original_filename,
+            },
+        )
+        await ws_manager.send(
+            task_id,
+            "detecting",
+            {
+                "message": f"检测文件类型: {file_path.suffix.lower()}",
+            },
+        )
+        await ws_manager.send(
+            task_id,
+            "converting",
+            {
+                "message": "正在提取文本内容...",
+            },
+        )
 
         try:
             preview, markdown_length = await self._run_worker(
@@ -155,11 +169,15 @@ class ConvertService:
                 markdown_length,
                 None,
             )
-            await ws_manager.send(task_id, "completed", {
-                "task_id": task_id,
-                "length": markdown_length,
-                "message": "转换完成",
-            })
+            await ws_manager.send(
+                task_id,
+                "completed",
+                {
+                    "task_id": task_id,
+                    "length": markdown_length,
+                    "message": "转换完成",
+                },
+            )
         except Exception as exc:
             message = public_error_message(exc)
             logger.warning(
@@ -168,10 +186,14 @@ class ConvertService:
                 type(exc).__name__,
             )
             await _persist_failure(task_id, message)
-            await ws_manager.send(task_id, "failed", {
-                "error": message,
-                "message": "转换失败",
-            })
+            await ws_manager.send(
+                task_id,
+                "failed",
+                {
+                    "error": message,
+                    "message": "转换失败",
+                },
+            )
 
     async def convert_url(
         self,
@@ -190,12 +212,20 @@ class ConvertService:
             source_url=url,
         )
         logger.info("Conversion started task_id=%s source=url", task_id)
-        await ws_manager.send(task_id, "started", {
-            "message": f"开始获取 {url[:60]}...",
-        })
-        await ws_manager.send(task_id, "converting", {
-            "message": "正在下载并转换...",
-        })
+        await ws_manager.send(
+            task_id,
+            "started",
+            {
+                "message": f"开始获取 {url[:60]}...",
+            },
+        )
+        await ws_manager.send(
+            task_id,
+            "converting",
+            {
+                "message": "正在下载并转换...",
+            },
+        )
 
         download_path: Path | None = None
         try:
@@ -213,11 +243,15 @@ class ConvertService:
                 markdown_length,
                 None,
             )
-            await ws_manager.send(task_id, "completed", {
-                "task_id": task_id,
-                "length": markdown_length,
-                "message": "转换完成",
-            })
+            await ws_manager.send(
+                task_id,
+                "completed",
+                {
+                    "task_id": task_id,
+                    "length": markdown_length,
+                    "message": "转换完成",
+                },
+            )
         except Exception as exc:
             message = public_error_message(exc)
             logger.warning(
@@ -226,10 +260,14 @@ class ConvertService:
                 type(exc).__name__,
             )
             await _persist_failure(task_id, message)
-            await ws_manager.send(task_id, "failed", {
-                "error": message,
-                "message": "转换失败",
-            })
+            await ws_manager.send(
+                task_id,
+                "failed",
+                {
+                    "error": message,
+                    "message": "转换失败",
+                },
+            )
         finally:
             if download_path is not None:
                 download_path.unlink(missing_ok=True)

@@ -61,19 +61,28 @@ def test_register_login_me_and_logout(auth_app):
     assert stored != token
     assert len(stored) == 64
 
-    assert client.get("/api/v1/protected").json()["tenant_id"] == payload["active_tenant"]["id"]
+    assert (
+        client.get("/api/v1/protected").json()["tenant_id"]
+        == payload["active_tenant"]["id"]
+    )
     assert client.get("/api/v1/auth/me").json()["user"]["email"] == "alice@example.com"
     assert client.post("/api/v1/auth/logout").status_code == 200
     assert client.get("/api/v1/protected").status_code == 401
 
-    assert client.post(
-        "/api/v1/auth/login",
-        json={"email": "alice@example.com", "password": "wrong-password"},
-    ).status_code == 401
-    assert client.post(
-        "/api/v1/auth/login",
-        json={"email": "alice@example.com", "password": "correct-horse-battery"},
-    ).status_code == 200
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "alice@example.com", "password": "wrong-password"},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "alice@example.com", "password": "correct-horse-battery"},
+        ).status_code
+        == 200
+    )
 
 
 def test_tenant_header_cannot_cross_membership_boundary(auth_app):
@@ -87,8 +96,14 @@ def test_tenant_header_cannot_cross_membership_boundary(auth_app):
         headers={"X-Tenant-ID": bob_payload["active_tenant"]["id"]},
     )
     assert denied.status_code == 403
-    assert alice.get("/api/v1/protected").json()["tenant_id"] == alice_payload["active_tenant"]["id"]
-    assert bob.get("/api/v1/protected").json()["tenant_id"] == bob_payload["active_tenant"]["id"]
+    assert (
+        alice.get("/api/v1/protected").json()["tenant_id"]
+        == alice_payload["active_tenant"]["id"]
+    )
+    assert (
+        bob.get("/api/v1/protected").json()["tenant_id"]
+        == bob_payload["active_tenant"]["id"]
+    )
 
 
 def test_expired_sessions_are_removed(auth_app):

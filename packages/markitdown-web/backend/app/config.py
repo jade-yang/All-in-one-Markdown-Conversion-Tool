@@ -31,7 +31,9 @@ def _bool_env(name: str, default: bool = False) -> bool:
 
 
 def _csv_env(name: str, default: str) -> tuple[str, ...]:
-    return tuple(item.strip() for item in os.getenv(name, default).split(",") if item.strip())
+    return tuple(
+        item.strip() for item in os.getenv(name, default).split(",") if item.strip()
+    )
 
 
 def _origins_env(name: str, default: str = "") -> tuple[str, ...]:
@@ -117,12 +119,30 @@ RATE_LOG_RETENTION_DAYS = _positive_int_env("RATE_LOG_RETENTION_DAYS", 7)
 RATE_LOG_MAX_ROWS = _positive_int_env("RATE_LOG_MAX_ROWS", 100000)
 
 ALLOWED_EXTENSIONS = {
-    ".pdf", ".docx", ".xlsx", ".xls", ".pptx",
-    ".txt", ".md", ".json", ".jsonl",
-    ".html", ".htm", ".csv", ".epub", ".ipynb",
-    ".zip", ".msg", ".rss",
-    ".jpg", ".jpeg", ".png",
-    ".wav", ".mp3", ".m4a", ".mp4",
+    ".pdf",
+    ".docx",
+    ".xlsx",
+    ".xls",
+    ".pptx",
+    ".txt",
+    ".md",
+    ".json",
+    ".jsonl",
+    ".html",
+    ".htm",
+    ".csv",
+    ".epub",
+    ".ipynb",
+    ".zip",
+    ".msg",
+    ".rss",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".wav",
+    ".mp3",
+    ".m4a",
+    ".mp4",
 }
 
 DATABASE_PATH = STORAGE_DIR / "db" / "markitdown.db"

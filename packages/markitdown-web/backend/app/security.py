@@ -199,7 +199,9 @@ def request_session_token(request: Request) -> Optional[str]:
 
 def scope_auth(scope: Scope) -> Optional[AuthContext]:
     state = scope.get("state", {})
-    return state.get("auth") if isinstance(state, dict) else getattr(state, "auth", None)
+    return (
+        state.get("auth") if isinstance(state, dict) else getattr(state, "auth", None)
+    )
 
 
 def require_auth(request: Request) -> AuthContext:
@@ -275,7 +277,9 @@ class AuthMiddleware:
 
         token = _session_token_from_scope(scope)
         if token is None or not _SESSION_TOKEN_RE.fullmatch(token):
-            await self._deny(scope, receive, send, status=401, detail="Authentication required")
+            await self._deny(
+                scope, receive, send, status=401, detail="Authentication required"
+            )
             return
 
         token_hash = session_token_hash(token)
@@ -289,7 +293,9 @@ class AuthMiddleware:
             authenticate_session, token_hash, requested_tenant
         )
         if payload is None:
-            await self._deny(scope, receive, send, status=403, detail="Tenant access denied")
+            await self._deny(
+                scope, receive, send, status=403, detail="Tenant access denied"
+            )
             return
 
         scope.setdefault("state", {})["auth"] = AuthContext(**payload)
@@ -358,7 +364,10 @@ def request_is_secure(request: Request) -> bool:
     peer = request.client.host if request.client else "unknown"
     return (
         _is_trusted_proxy(peer)
-        and request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+        and request.headers.get("x-forwarded-proto", "")
+        .split(",", 1)[0]
+        .strip()
+        .lower()
         == "https"
     )
 
@@ -413,9 +422,13 @@ class OwnerSessionMiddleware:
                 if scope.get("scheme") == "https":
                     secure = "; Secure"
                 elif _is_trusted_proxy(scope.get("client", ("", 0))[0] or ""):
-                    forwarded_proto = Headers(scope=scope).get(
-                        "x-forwarded-proto", ""
-                    ).split(",", 1)[0].strip().lower()
+                    forwarded_proto = (
+                        Headers(scope=scope)
+                        .get("x-forwarded-proto", "")
+                        .split(",", 1)[0]
+                        .strip()
+                        .lower()
+                    )
                     if forwarded_proto == "https":
                         secure = "; Secure"
                 headers.append(

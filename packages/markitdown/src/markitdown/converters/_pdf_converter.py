@@ -543,9 +543,7 @@ class PdfConverter(DocumentConverter):
         limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
 
         # Read file stream into BytesIO for compatibility with pdfplumber.
-        pdf_bytes = io.BytesIO(
-            read_stream_limited(file_stream, limits.max_input_bytes)
-        )
+        pdf_bytes = io.BytesIO(read_stream_limited(file_stream, limits.max_input_bytes))
 
         try:
             # Single pass: check every page for form-style content.
