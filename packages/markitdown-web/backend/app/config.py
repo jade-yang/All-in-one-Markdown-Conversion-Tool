@@ -16,6 +16,13 @@ def _positive_int_env(name: str, default: int) -> int:
     return value
 
 
+def _bounded_int_env(name: str, default: int, minimum: int, maximum: int) -> int:
+    value = int(os.getenv(name, str(default)))
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
 def _positive_float_env(name: str, default: float) -> float:
     value = float(os.getenv(name, str(default)))
     if value <= 0:
@@ -93,7 +100,7 @@ APP_ENV = os.getenv("APP_ENV", "production").strip().lower() or "production"
 REGISTRATION_ENABLED = _bool_env("REGISTRATION_ENABLED", True)
 AUTH_SESSION_TTL_DAYS = _positive_int_env("AUTH_SESSION_TTL_DAYS", 30)
 AUTH_COOKIE_NAME = "markitdown_session"
-AUTH_HASH_MAX_CONCURRENCY = _positive_int_env("AUTH_HASH_MAX_CONCURRENCY", 2)
+AUTH_HASH_MAX_CONCURRENCY = _bounded_int_env("AUTH_HASH_MAX_CONCURRENCY", 2, 1, 8)
 AUTH_HASH_MAX_QUEUE = _positive_int_env("AUTH_HASH_MAX_QUEUE", 8)
 AUTH_HASH_WAIT_TIMEOUT_SECONDS = _positive_float_env(
     "AUTH_HASH_WAIT_TIMEOUT_SECONDS", 5.0

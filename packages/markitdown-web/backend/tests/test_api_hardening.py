@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from starlette.requests import Request
 
 from app.api.feedback import FeedbackRequest, submit_feedback
-from app.config import _origins_env, _ws_origins_default
+from app.config import _bounded_int_env, _origins_env, _ws_origins_default
 from app.errors import install_error_handlers, public_error_message
 from app.services import rate_limiter
 from app.security import AuthContext
@@ -119,6 +119,17 @@ def test_origin_allowlist_rejects_wildcards_and_paths(monkeypatch):
         "https://example.com",
         "http://localhost:8080",
     )
+
+
+def test_hash_concurrency_env_is_bounded(monkeypatch):
+    monkeypatch.setenv("TEST_HASH_CONCURRENCY", "8")
+    assert _bounded_int_env("TEST_HASH_CONCURRENCY", 2, 1, 8) == 8
+    monkeypatch.setenv("TEST_HASH_CONCURRENCY", "9")
+    with pytest.raises(ValueError, match="between 1 and 8"):
+        _bounded_int_env("TEST_HASH_CONCURRENCY", 2, 1, 8)
+    monkeypatch.setenv("TEST_HASH_CONCURRENCY", "0")
+    with pytest.raises(ValueError, match="between 1 and 8"):
+        _bounded_int_env("TEST_HASH_CONCURRENCY", 2, 1, 8)
 
 
 def test_production_ws_origins_exclude_dev_origins():
