@@ -340,8 +340,8 @@ def get_scope_client_ip(scope: Scope) -> str:
                 return peer
             if not _is_trusted_proxy(candidate):
                 return str(ipaddress.ip_address(candidate))
-        if chain:
-            return str(ipaddress.ip_address(chain[0]))
+        # Every hop in the chain is a trusted proxy. Never fall back to the
+        # left-most (client-controlled) entry; keep the verified direct peer.
         return peer
 
     real_ip = headers.get("x-real-ip")

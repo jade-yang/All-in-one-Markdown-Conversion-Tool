@@ -69,9 +69,34 @@ def test_url_submission_consumes_the_same_atomic_quota_as_files():
                 PRINCIPAL,
             )
         )
-    reserve.assert_called_once_with("203.0.113.10", "convert/url")
+    reserve.assert_called_once_with(
+        "203.0.113.10", "convert/url", subject="user:user-1"
+    )
     assert response.status == "processing"
     assert len(tasks.tasks) == 1
+
+
+def test_invalid_url_does_not_consume_conversion_quota():
+    from app.services import safe_http
+
+    tasks = BackgroundTasks()
+    with patch.object(convert, "reserve_conversion") as reserve, patch.object(
+        safe_http,
+        "validate_url_syntax",
+        side_effect=safe_http.SafeUrlError("blocked"),
+    ):
+        with pytest.raises(Exception) as exc_info:
+            asyncio.run(
+                convert.convert_url_endpoint(
+                    _request(),
+                    ConvertUrlRequest(url="http://127.0.0.1/"),
+                    tasks,
+                    PRINCIPAL,
+                )
+            )
+    assert getattr(exc_info.value, "status_code", None) == 400
+    reserve.assert_not_called()
+    assert tasks.tasks == []
 
 
 def test_content_slice_uses_utf8_byte_offsets(tmp_path):
@@ -208,3 +233,43 @@ def test_rate_limit_reservation_is_atomic_under_concurrency(tmp_path):
                 pool.map(lambda _: rate_limiter.reserve_conversion("ip"), range(2))
             )
     assert sum(allowed for allowed, _ in results) == 1
+
+
+def test_per_user_quota_isolates_accounts_sharing_an_ip(tmp_path):
+    with patch.object(rate_limiter, "STORAGE_DIR", tmp_path), patch.object(
+        rate_limiter, "SUBJECT_DAILY_LIMIT", 1
+    ), patch.object(rate_limiter, "SUBJECT_FIVE_HOUR_LIMIT", 100):
+        rate_limiter.init_rate_db()
+        assert rate_limiter.reserve_conversion(
+            "203.0.113.10", "convert/file", subject="user:a"
+        )[0]
+        allowed, reason = rate_limiter.reserve_conversion(
+            "203.0.113.10", "convert/file", subject="user:a"
+        )
+        assert not allowed
+        assert "账号" in reason
+        assert rate_limiter.reserve_conversion(
+            "203.0.113.10", "convert/file", subject="user:b"
+        )[0]
+
+
+def test_rate_db_migrates_legacy_table_without_subject_column(tmp_path):
+    db_dir = tmp_path / "db"
+    db_dir.mkdir()
+    import sqlite3
+
+    legacy = sqlite3.connect(str(db_dir / "rate_limit.db"))
+    legacy.execute(
+        "CREATE TABLE rate_log (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "ip TEXT NOT NULL, endpoint TEXT NOT NULL, created_at TEXT NOT NULL)"
+    )
+    legacy.commit()
+    legacy.close()
+    with patch.object(rate_limiter, "STORAGE_DIR", tmp_path):
+        rate_limiter.init_rate_db()
+        assert rate_limiter.reserve_conversion(
+            "203.0.113.10", "convert/file", subject="user:a"
+        )[0]
+        limits = rate_limiter.get_ip_limits("203.0.113.10", subject="user:a")
+    assert limits["used_today"] == 1
+    assert limits["subject_used_today"] == 1

@@ -181,6 +181,19 @@ def test_hsts_is_conditional_and_duplicated_for_static_assets():
         )
 
 
+def test_inner_nginx_passes_outer_client_ip_without_appending_gateway():
+    root = Path(__file__).resolve().parents[4]
+    for relative_path in (
+        "packages/markitdown-web/nginx/nginx.conf",
+        "packages/markitdown-web/frontend/nginx.conf",
+    ):
+        content = (root / relative_path).read_text(encoding="utf-8")
+        assert "$proxy_add_x_forwarded_for" not in content, relative_path
+        assert "proxy_set_header X-Forwarded-For $http_x_forwarded_for;" in content
+        assert "proxy_set_header X-Real-IP $http_x_real_ip;" in content
+        assert "proxy_set_header X-Forwarded-Proto $forwarded_proto;" in content
+
+
 def test_frontend_lockfile_uses_only_the_official_npm_registry():
     import json
     from urllib.parse import urlsplit

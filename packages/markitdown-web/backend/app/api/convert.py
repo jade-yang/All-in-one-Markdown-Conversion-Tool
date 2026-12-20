@@ -42,6 +42,10 @@ class UploadTooLargeError(ValueError):
     pass
 
 
+def _quota_subject(principal: AuthContext) -> str:
+    return f"user:{principal.user_id}"
+
+
 def _validate_url(url: str) -> str:
     """Reject forbidden URLs before queuing; the downloader rechecks every hop."""
     from ..services.safe_http import SafeUrlError, validate_url_syntax
@@ -131,7 +135,9 @@ async def convert_file_endpoint(
             detail=f"不支持的文件格式: {ext}。支持的格式: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
         )
 
-    allowed, reason = reserve_conversion(ip, "convert/file")
+    allowed, reason = reserve_conversion(
+        ip, "convert/file", subject=_quota_subject(principal)
+    )
     if not allowed:
         raise HTTPException(status_code=429, detail=reason)
 
@@ -190,10 +196,12 @@ async def convert_url_endpoint(
     ip = get_client_ip(request)
     tenant_id = principal.tenant_id
 
-    allowed, reason = reserve_conversion(ip, "convert/url")
+    safe_url = await asyncio.to_thread(_validate_url, req.url)
+    allowed, reason = reserve_conversion(
+        ip, "convert/url", subject=_quota_subject(principal)
+    )
     if not allowed:
         raise HTTPException(status_code=429, detail=reason)
-    safe_url = await asyncio.to_thread(_validate_url, req.url)
     task_id = str(uuid.uuid4())
 
     background_tasks.add_task(
@@ -213,9 +221,12 @@ async def convert_url_endpoint(
 
 
 @router.get("/limits")
-async def get_limits(request: Request):
+async def get_limits(
+    request: Request,
+    principal: AuthContext = Depends(require_permission("conversion:read")),
+):
     ip = get_client_ip(request)
-    return get_ip_limits(ip)
+    return get_ip_limits(ip, subject=_quota_subject(principal))
 
 
 @router.get("/{task_id}", response_model=TaskStatusResponse)
