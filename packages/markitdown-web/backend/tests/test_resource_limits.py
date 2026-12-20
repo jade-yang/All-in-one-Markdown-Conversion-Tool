@@ -201,6 +201,84 @@ def test_websocket_manager_enforces_connection_caps():
     manager.disconnect("task", first)
 
 
+def test_websocket_connection_caps_prioritize_user_and_tenant_over_ip():
+    manager = WSManager()
+    first = AsyncMock()
+    second = AsyncMock()
+    third = AsyncMock()
+    with patch.object(
+        ws_manager_module, "WS_MAX_CONNECTIONS_PER_OWNER", 10
+    ), patch.object(ws_manager_module, "WS_MAX_CONNECTIONS_PER_USER", 1), patch.object(
+        ws_manager_module, "WS_MAX_CONNECTIONS_PER_IP", 10
+    ):
+        assert asyncio.run(
+            manager.connect(
+                "task",
+                first,
+                owner_id="tenant",
+                user_id="user-a",
+                client_ip="198.51.100.1",
+            )
+        )
+        # Same user on another IP is still capped by the per-user limit.
+        assert not asyncio.run(
+            manager.connect(
+                "task",
+                second,
+                owner_id="tenant",
+                user_id="user-a",
+                client_ip="198.51.100.2",
+            )
+        )
+        # A different user sharing the tenant/NAT IP is allowed.
+        assert asyncio.run(
+            manager.connect(
+                "task",
+                third,
+                owner_id="tenant",
+                user_id="user-b",
+                client_ip="198.51.100.1",
+            )
+        )
+    manager.disconnect("task", first)
+    manager.disconnect("task", third)
+
+    with patch.object(
+        ws_manager_module, "WS_MAX_CONNECTIONS_PER_OWNER", 10
+    ), patch.object(ws_manager_module, "WS_MAX_CONNECTIONS_PER_USER", 10), patch.object(
+        ws_manager_module, "WS_MAX_CONNECTIONS_PER_IP", 1
+    ):
+        assert asyncio.run(
+            manager.connect(
+                "task",
+                first,
+                owner_id="tenant",
+                user_id="user-a",
+                client_ip="203.0.113.9",
+            )
+        )
+        assert not asyncio.run(
+            manager.connect(
+                "task",
+                second,
+                owner_id="tenant",
+                user_id="user-b",
+                client_ip="203.0.113.9",
+            )
+        )
+        manager.disconnect("task", first)
+        assert asyncio.run(
+            manager.connect(
+                "task",
+                second,
+                owner_id="tenant",
+                user_id="user-b",
+                client_ip="203.0.113.9",
+            )
+        )
+        manager.disconnect("task", second)
+
+
 def test_conversion_worker_timeout_is_mapped(tmp_path):
     class FakeClient:
         async def __aenter__(self):

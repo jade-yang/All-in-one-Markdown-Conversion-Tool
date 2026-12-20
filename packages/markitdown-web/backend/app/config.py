@@ -130,6 +130,7 @@ def _ws_origins_default(app_env: str) -> str:
 # tests opt in by setting APP_ENV=development (or an explicit allowlist).
 WS_ALLOWED_ORIGINS = _origins_env("WS_ALLOWED_ORIGINS", _ws_origins_default(APP_ENV))
 WS_MAX_CONNECTIONS_PER_OWNER = _positive_int_env("WS_MAX_CONNECTIONS_PER_OWNER", 5)
+WS_MAX_CONNECTIONS_PER_USER = _positive_int_env("WS_MAX_CONNECTIONS_PER_USER", 5)
 WS_MAX_CONNECTIONS_PER_IP = _positive_int_env("WS_MAX_CONNECTIONS_PER_IP", 20)
 WS_MAX_MESSAGE_BYTES = _positive_int_env("WS_MAX_MESSAGE_BYTES", 4096)
 WS_IDLE_TIMEOUT_SECONDS = _positive_float_env("WS_IDLE_TIMEOUT_SECONDS", 90)

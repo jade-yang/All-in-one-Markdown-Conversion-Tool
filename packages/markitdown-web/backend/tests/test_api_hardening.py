@@ -251,6 +251,21 @@ def test_inner_nginx_passes_outer_client_ip_without_appending_gateway():
         assert "proxy_set_header X-Forwarded-Proto $forwarded_proto;" in content
 
 
+def test_nginx_websocket_location_forwards_real_client_ip():
+    root = Path(__file__).resolve().parents[4]
+    for relative_path in (
+        "packages/markitdown-web/nginx/nginx.conf",
+        "packages/markitdown-web/frontend/nginx.conf",
+    ):
+        content = (root / relative_path).read_text(encoding="utf-8")
+        ws_block = content.split("location /api/v1/ws/ {", 1)[1].split("}", 1)[0]
+        assert "proxy_set_header X-Real-IP $http_x_real_ip;" in ws_block
+        assert "proxy_set_header X-Forwarded-For $http_x_forwarded_for;" in ws_block
+        assert "proxy_set_header X-Forwarded-Proto $forwarded_proto;" in ws_block
+        assert "X-Real-IP $remote_addr" not in ws_block
+        assert "$proxy_add_x_forwarded_for" not in ws_block
+
+
 def test_nginx_adds_auth_rate_limiting():
     root = Path(__file__).resolve().parents[4]
     for relative_path in (
