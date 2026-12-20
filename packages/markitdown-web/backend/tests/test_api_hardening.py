@@ -92,7 +92,13 @@ def test_feedback_logs_metadata_without_user_content(caplog):
             },
         }
     )
-    asyncio.run(submit_feedback(FeedbackRequest(message=message, page="/private"), request, request.scope["state"]["auth"]))
+    asyncio.run(
+        submit_feedback(
+            FeedbackRequest(message=message, page="/private"),
+            request,
+            request.scope["state"]["auth"],
+        )
+    )
 
     assert message not in caplog.text
     assert "/private" not in caplog.text
@@ -152,7 +158,8 @@ def test_container_base_images_are_digest_pinned():
     ]
     for dockerfile in dockerfiles:
         from_lines = [
-            line for line in dockerfile.read_text(encoding="utf-8").splitlines()
+            line
+            for line in dockerfile.read_text(encoding="utf-8").splitlines()
             if line.startswith("FROM ")
         ]
         assert from_lines
@@ -166,9 +173,12 @@ def test_hsts_is_conditional_and_duplicated_for_static_assets():
         "packages/markitdown-web/frontend/nginx.conf",
     ):
         content = (root / relative_path).read_text(encoding="utf-8")
-        assert 'map $forwarded_proto $hsts_header' in content
+        assert "map $forwarded_proto $hsts_header" in content
         assert 'https   "max-age=31536000; includeSubDomains";' in content
-        assert content.count("add_header Strict-Transport-Security $hsts_header always;") == 2
+        assert (
+            content.count("add_header Strict-Transport-Security $hsts_header always;")
+            == 2
+        )
 
 
 def test_frontend_lockfile_uses_only_the_official_npm_registry():

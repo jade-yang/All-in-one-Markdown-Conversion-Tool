@@ -27,7 +27,10 @@ def test_tasks_history_and_delete_are_tenant_isolated():
                 filename="b.txt",
             )
 
-            assert db.get_task_status("task-1", tenant_id="tenant-a")["filename"] == "a.txt"
+            assert (
+                db.get_task_status("task-1", tenant_id="tenant-a")["filename"]
+                == "a.txt"
+            )
             assert db.get_task_status("task-1", tenant_id="tenant-b") is None
             assert db.get_history("tenant-a")[1] == 1
             assert db.get_history("tenant-b")[1] == 1

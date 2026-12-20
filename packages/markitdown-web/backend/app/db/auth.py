@@ -79,7 +79,12 @@ def create_user_with_tenant(
         )
         conn.execute(
             "INSERT INTO tenants (id, name, slug, created_at) VALUES (?, ?, ?, ?)",
-            (tenant_id, tenant_name or f"{display_name}'s workspace", f"tenant-{tenant_id}", created_at),
+            (
+                tenant_id,
+                tenant_name or f"{display_name}'s workspace",
+                f"tenant-{tenant_id}",
+                created_at,
+            ),
         )
         conn.execute(
             "INSERT INTO memberships (tenant_id, user_id, role, created_at) "
@@ -191,7 +196,9 @@ def get_session(token_hash: str) -> dict | None:
         conn.close()
 
 
-def authenticate_session(token_hash: str, requested_tenant_id: str | None = None) -> dict | None:
+def authenticate_session(
+    token_hash: str, requested_tenant_id: str | None = None
+) -> dict | None:
     session = get_session(token_hash)
     if not session or session["user_status"] != "active":
         return None

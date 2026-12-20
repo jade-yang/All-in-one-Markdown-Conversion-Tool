@@ -45,8 +45,10 @@ class CsvConverter(DocumentConverter):
     ) -> DocumentConverterResult:
         limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
         raw = read_stream_limited(file_stream, limits.max_csv_bytes)
-        content = raw.decode(stream_info.charset) if stream_info.charset else str(
-            from_bytes(raw).best()
+        content = (
+            raw.decode(stream_info.charset)
+            if stream_info.charset
+            else str(from_bytes(raw).best())
         )
 
         # Parse CSV content with explicit row and column bounds.

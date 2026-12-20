@@ -64,9 +64,7 @@ class ArchiveBudget:
         self.uncompressed_bytes += total
 
 
-def validate_zip(
-    archive: zipfile.ZipFile, budget: ArchiveBudget, depth: int
-) -> None:
+def validate_zip(archive: zipfile.ZipFile, budget: ArchiveBudget, depth: int) -> None:
     budget.consume_archive(archive.infolist(), depth)
 
 

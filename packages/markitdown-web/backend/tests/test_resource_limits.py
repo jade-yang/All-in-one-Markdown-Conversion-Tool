@@ -56,12 +56,17 @@ def test_upload_stream_rejects_oversized_input_without_buffering_it_all(tmp_path
 
 def test_url_submission_consumes_the_same_atomic_quota_as_files():
     tasks = BackgroundTasks()
-    with patch.object(convert, "reserve_conversion", return_value=(True, "")) as reserve, patch.object(
+    with patch.object(
+        convert, "reserve_conversion", return_value=(True, "")
+    ) as reserve, patch.object(
         convert, "_validate_url", return_value="https://example.com/"
     ):
         response = asyncio.run(
             convert.convert_url_endpoint(
-                _request(), ConvertUrlRequest(url="https://example.com/"), tasks, PRINCIPAL
+                _request(),
+                ConvertUrlRequest(url="https://example.com/"),
+                tasks,
+                PRINCIPAL,
             )
         )
     reserve.assert_called_once_with("203.0.113.10", "convert/url")
@@ -80,7 +85,11 @@ def test_content_slice_uses_utf8_byte_offsets(tmp_path):
             _request(), "task", offset=0, limit=2, principal=PRINCIPAL
         )
         second = convert.get_content_slice(
-            _request(), "task", offset=first["next_offset"], limit=2, principal=PRINCIPAL
+            _request(),
+            "task",
+            offset=first["next_offset"],
+            limit=2,
+            principal=PRINCIPAL,
         )
     assert first["content"] == "甲😀"
     assert first["next_offset"] == len("甲😀".encode("utf-8"))
@@ -112,15 +121,13 @@ def test_ttl_cleanup_removes_expired_metadata_and_files(tmp_path):
         maintenance, "UPLOAD_DIR", uploads
     ), patch.object(maintenance, "RESULTS_DIR", results), patch.object(
         maintenance, "RESULT_TTL_HOURS", 1
-    ), patch.object(rate_limiter, "STORAGE_DIR", tmp_path):
+    ), patch.object(
+        rate_limiter, "STORAGE_DIR", tmp_path
+    ):
         db.init_db()
         rate_limiter.init_rate_db()
-        db.save_task(
-            "old", "tenant-1", "user-1", "ip", "completed", filename="old.txt"
-        )
-        db.save_task(
-            "new", "tenant-1", "user-1", "ip", "completed", filename="new.txt"
-        )
+        db.save_task("old", "tenant-1", "user-1", "ip", "completed", filename="old.txt")
+        db.save_task("new", "tenant-1", "user-1", "ip", "completed", filename="new.txt")
         conn = db.get_db()
         conn.execute(
             "UPDATE conversions SET completed_at=? WHERE task_id='old'",
@@ -157,9 +164,9 @@ def test_websocket_manager_enforces_connection_caps():
     manager = WSManager()
     first = AsyncMock()
     second = AsyncMock()
-    with patch.object(ws_manager_module, "WS_MAX_CONNECTIONS_PER_OWNER", 1), patch.object(
-        ws_manager_module, "WS_MAX_CONNECTIONS_PER_IP", 10
-    ):
+    with patch.object(
+        ws_manager_module, "WS_MAX_CONNECTIONS_PER_OWNER", 1
+    ), patch.object(ws_manager_module, "WS_MAX_CONNECTIONS_PER_IP", 10):
         assert asyncio.run(
             manager.connect("task", first, owner_id="owner", client_ip="ip")
         )
@@ -197,5 +204,7 @@ def test_rate_limit_reservation_is_atomic_under_concurrency(tmp_path):
     ), patch.object(rate_limiter, "FIVE_HOUR_LIMIT", 100):
         rate_limiter.init_rate_db()
         with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(lambda _: rate_limiter.reserve_conversion("ip"), range(2)))
+            results = list(
+                pool.map(lambda _: rate_limiter.reserve_conversion("ip"), range(2))
+            )
     assert sum(allowed for allowed, _ in results) == 1

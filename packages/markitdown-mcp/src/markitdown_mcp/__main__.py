@@ -68,15 +68,19 @@ def _convert_uri(uri: str, *, remote_mode: bool) -> str:
         if scheme == "file":
             raise ValueError("file: URIs are disabled in remote MCP mode")
         if scheme not in ("http", "https", "data"):
-            raise ValueError("Remote MCP mode only accepts http:, https:, or data: URIs")
+            raise ValueError(
+                "Remote MCP mode only accepts http:, https:, or data: URIs"
+            )
         if scheme in ("http", "https"):
             resource = SafeHttpDownloader().download(uri)
-            return MarkItDown(
-                enable_plugins=check_plugins_enabled()
-            ).convert_stream(
-                io.BytesIO(resource.content),
-                stream_info=_stream_info_for_resource(resource),
-            ).markdown
+            return (
+                MarkItDown(enable_plugins=check_plugins_enabled())
+                .convert_stream(
+                    io.BytesIO(resource.content),
+                    stream_info=_stream_info_for_resource(resource),
+                )
+                .markdown
+            )
 
     return MarkItDown(enable_plugins=check_plugins_enabled()).convert_uri(uri).markdown
 
@@ -146,7 +150,9 @@ def create_starlette_app(mcp_server: Server, *, auth_token: str) -> Starlette:
                 mcp_server.create_initialization_options(),
             )
 
-    async def handle_streamable_http(scope: Scope, receive: Receive, send: Send) -> None:
+    async def handle_streamable_http(
+        scope: Scope, receive: Receive, send: Send
+    ) -> None:
         await session_manager.handle_request(scope, receive, send)
 
     @contextlib.asynccontextmanager
@@ -185,7 +191,9 @@ def main():
         action="store_true",
         help="(Deprecated) Alias for --http; requires MARKITDOWN_MCP_AUTH_TOKEN",
     )
-    parser.add_argument("--host", default=None, help="Host to bind (default: 127.0.0.1)")
+    parser.add_argument(
+        "--host", default=None, help="Host to bind (default: 127.0.0.1)"
+    )
     parser.add_argument("--port", type=int, default=None, help="Port (default: 3001)")
     args = parser.parse_args()
 

@@ -4,7 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from app.services.upload_validation import UploadValidationError, validate_upload_content
+from app.services.upload_validation import (
+    UploadValidationError,
+    validate_upload_content,
+)
 
 
 def _write(tmp_path: Path, name: str, data: bytes) -> Path:

@@ -39,7 +39,9 @@ def register_converters(markitdown: MarkItDown, **kwargs: Any) -> None:
     """
     allow_cloud_ai = kwargs.get("allow_cloud_ai")
     if allow_cloud_ai is None:
-        allow_cloud_ai = os.getenv("MARKITDOWN_ALLOW_CLOUD_AI", "false").strip().lower() in (
+        allow_cloud_ai = os.getenv(
+            "MARKITDOWN_ALLOW_CLOUD_AI", "false"
+        ).strip().lower() in (
             "true",
             "1",
             "yes",

@@ -21,7 +21,9 @@ def test_sqlite_connections_use_safe_pragmas(tmp_path, monkeypatch):
         conn.close()
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits are not available on Windows")
+@pytest.mark.skipif(
+    os.name == "nt", reason="POSIX permission bits are not available on Windows"
+)
 def test_sqlite_files_and_directories_are_private(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DATABASE_PATH", tmp_path / "db" / "main.db")
     monkeypatch.setattr(rate_limiter, "STORAGE_DIR", tmp_path)

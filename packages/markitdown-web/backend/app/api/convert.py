@@ -9,7 +9,15 @@ import uuid
 from pathlib import Path
 from typing import BinaryIO
 
-from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks, Request, Depends
+from fastapi import (
+    APIRouter,
+    UploadFile,
+    File,
+    HTTPException,
+    BackgroundTasks,
+    Request,
+    Depends,
+)
 from fastapi.responses import FileResponse
 
 from ..config import (
@@ -141,7 +149,8 @@ async def convert_file_endpoint(
             )
         except UploadTooLargeError as exc:
             raise HTTPException(
-                status_code=413, detail=f"文件过大，最大支持 {MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB"
+                status_code=413,
+                detail=f"文件过大，最大支持 {MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB",
             ) from exc
         try:
             await asyncio.to_thread(validate_upload_content, temporary_path, ext)

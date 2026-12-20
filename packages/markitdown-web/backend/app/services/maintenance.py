@@ -103,7 +103,9 @@ def cleanup_expired_data() -> int:
 
     # 2. Upload files are only needed while converting; drop them once the
     #    (already terminal) task is older than the upload TTL.
-    for task_id in list_terminal_tasks_completed_before(_cutoff_iso(UPLOAD_TTL_HOURS, now)):
+    for task_id in list_terminal_tasks_completed_before(
+        _cutoff_iso(UPLOAD_TTL_HOURS, now)
+    ):
         _remove_upload_files(task_id)
 
     # 3. Result TTL: delete the row and the result file. The upload file is
