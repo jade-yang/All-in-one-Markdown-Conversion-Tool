@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import os
 import threading
 import time
 from pathlib import Path
@@ -65,6 +67,40 @@ def _register_and_login(
     response = _login(client, email)
     assert response.status_code == 200
     return response
+
+
+def _legacy_hash(password: str) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.scrypt(
+        password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32
+    )
+    return f"scrypt$16384$8$1${salt.hex()}${digest.hex()}"
+
+
+def test_password_hashes_use_owasp_scrypt_parameters():
+    encoded = hash_password("correct-horse-battery")
+    assert encoded.startswith("scrypt$131072$8$1$")
+    assert not security.password_needs_rehash(encoded)
+
+    legacy = _legacy_hash("correct-horse-battery")
+    assert verify_password("correct-horse-battery", legacy)
+    assert not verify_password("wrong-password", legacy)
+    assert security.password_needs_rehash(legacy)
+
+
+def test_password_parser_rejects_out_of_range_or_malformed_params():
+    salt = "00" * 16
+    digest = "00" * 32
+    for encoded in (
+        f"scrypt$262144$8$1${salt}${digest}",
+        f"scrypt$10000$8$1${salt}${digest}",
+        f"scrypt$16384$4$1${salt}${digest}",
+        f"scrypt$16384$8$2${salt}${digest}",
+        f"scrypt$16384$8$1${salt}",
+        "invalid",
+    ):
+        assert not verify_password("correct-horse-battery", encoded), encoded
+        assert security.password_needs_rehash(encoded), encoded
 
 
 def test_password_hashing_is_salted_and_verifiable():
@@ -190,6 +226,50 @@ def test_login_unknown_email_runs_dummy_password_hash(auth_app, monkeypatch):
     assert known.json() == unknown.json()
     assert seen == [repo_user["password_hash"]]
     assert security.DUMMY_PASSWORD_HASH != repo_user["password_hash"]
+
+
+def test_successful_login_upgrades_legacy_password_hash(auth_app):
+    client = TestClient(auth_app)
+    _register_and_login(client, "alice@example.com")
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    legacy = _legacy_hash("correct-horse-battery")
+    conn = db.get_db()
+    conn.execute(
+        "UPDATE users SET password_hash=? WHERE email=?", (legacy, "alice@example.com")
+    )
+    conn.commit()
+    conn.close()
+
+    assert _login(client, "alice@example.com").status_code == 200
+    upgraded = auth_db.get_user_by_email("alice@example.com")["password_hash"]
+    assert upgraded != legacy
+    assert upgraded.startswith("scrypt$131072$8$1$")
+    assert not security.password_needs_rehash(upgraded)
+    assert verify_password("correct-horse-battery", upgraded)
+    assert _login(client, "alice@example.com").status_code == 200
+
+
+def test_legacy_failed_login_still_runs_current_dummy_hash(auth_app, monkeypatch):
+    client = TestClient(auth_app)
+    _register_and_login(client, "alice@example.com")
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    legacy = _legacy_hash("correct-horse-battery")
+    conn = db.get_db()
+    conn.execute(
+        "UPDATE users SET password_hash=? WHERE email=?", (legacy, "alice@example.com")
+    )
+    conn.commit()
+    conn.close()
+    seen: list[str] = []
+
+    def spy_verify(password: str, encoded: str) -> bool:
+        seen.append(encoded)
+        return False
+
+    monkeypatch.setattr(security, "verify_password", spy_verify)
+    response = _login(client, "alice@example.com", "wrong-password")
+    assert response.status_code == 401
+    assert seen == [legacy, security.DUMMY_PASSWORD_HASH]
 
 
 def test_tenant_header_cannot_cross_membership_boundary(auth_app):

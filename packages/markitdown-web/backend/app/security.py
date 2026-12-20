@@ -76,9 +76,13 @@ def require_owner_id(request: Request) -> str:
 
 
 _PASSWORD_SCHEME = "scrypt"
-_PASSWORD_SCRYPT_N = 2**14
+# OWASP minimum for scrypt is N=2^17, r=8, p=1 (~128 MiB per hash).
+# Peak memory is bounded by AUTH_HASH_MAX_CONCURRENCY.
+_PASSWORD_SCRYPT_N = 2**17
 _PASSWORD_SCRYPT_R = 8
 _PASSWORD_SCRYPT_P = 1
+_PASSWORD_SCRYPT_MIN_N = 2**12
+_PASSWORD_SCRYPT_MAXMEM = 256 * 1024 * 1024
 _SESSION_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
@@ -149,6 +153,7 @@ def hash_password(password: str) -> str:
         r=_PASSWORD_SCRYPT_R,
         p=_PASSWORD_SCRYPT_P,
         dklen=32,
+        maxmem=_PASSWORD_SCRYPT_MAXMEM,
     )
     return "$".join(
         [
@@ -162,24 +167,61 @@ def hash_password(password: str) -> str:
     )
 
 
-def verify_password(password: str, encoded: str) -> bool:
+def _parse_password_hash(
+    encoded: str,
+) -> tuple[int, int, int, bytes, bytes] | None:
     try:
         scheme, n_raw, r_raw, p_raw, salt_hex, digest_hex = encoded.split("$")
         if scheme != _PASSWORD_SCHEME:
-            return False
+            return None
         n, r, p = int(n_raw), int(r_raw), int(p_raw)
-        if (n, r, p) != (_PASSWORD_SCRYPT_N, _PASSWORD_SCRYPT_R, _PASSWORD_SCRYPT_P):
-            return False
+        # Only power-of-two N within a bounded range is accepted; current and
+        # legacy hashes remain verifiable without allowing oversized params.
+        if n < _PASSWORD_SCRYPT_MIN_N or n > _PASSWORD_SCRYPT_N:
+            return None
+        if n & (n - 1):
+            return None
+        if r != _PASSWORD_SCRYPT_R or p != _PASSWORD_SCRYPT_P:
+            return None
         salt = bytes.fromhex(salt_hex)
         expected = bytes.fromhex(digest_hex)
-        if len(salt) != 16 or len(expected) != 32:
-            return False
-        actual = hashlib.scrypt(
-            password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=32
-        )
-        return secrets.compare_digest(actual, expected)
-    except (ValueError, TypeError):
+    except (AttributeError, ValueError, TypeError):
+        return None
+    if len(salt) != 16 or len(expected) != 32:
+        return None
+    return n, r, p, salt, expected
+
+
+def verify_password(password: str, encoded: str) -> bool:
+    parsed = _parse_password_hash(encoded)
+    if parsed is None:
         return False
+    n, r, p, salt, expected = parsed
+    try:
+        actual = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=salt,
+            n=n,
+            r=r,
+            p=p,
+            dklen=32,
+            maxmem=_PASSWORD_SCRYPT_MAXMEM,
+        )
+    except (ValueError, TypeError, MemoryError):
+        return False
+    return secrets.compare_digest(actual, expected)
+
+
+def password_needs_rehash(encoded: str) -> bool:
+    parsed = _parse_password_hash(encoded)
+    if parsed is None:
+        return True
+    n, r, p, _, _ = parsed
+    return (n, r, p) != (
+        _PASSWORD_SCRYPT_N,
+        _PASSWORD_SCRYPT_R,
+        _PASSWORD_SCRYPT_P,
+    )
 
 
 # scrypt is CPU- and memory-hard; run it off the event loop on a bounded pool

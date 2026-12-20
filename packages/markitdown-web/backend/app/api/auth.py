@@ -16,6 +16,7 @@ from ..security import (
     get_client_ip,
     hash_password_async,
     new_session_token,
+    password_needs_rehash,
     request_session_token,
     require_auth,
     session_token_hash,
@@ -150,7 +151,18 @@ async def login(body: LoginRequest, response: Response, request: Request):
     user = auth_db.get_user_by_email(email)
     password_ok = False
     if user is not None and user["status"] == "active":
-        password_ok = await verify_password_async(body.password, user["password_hash"])
+        stored_hash = user["password_hash"]
+        needs_rehash = password_needs_rehash(stored_hash)
+        password_ok = await verify_password_async(body.password, stored_hash)
+        if password_ok and needs_rehash:
+            # Transparently upgrade legacy parameter hashes after a successful
+            # login; the plaintext password is only available here.
+            upgraded_hash = await hash_password_async(body.password)
+            auth_db.update_password_hash(user["id"], upgraded_hash)
+        elif not password_ok and needs_rehash:
+            # Keep timing comparable to current-parameter accounts so legacy
+            # hashes do not reintroduce a login timing oracle.
+            await verify_password_async(body.password, DUMMY_PASSWORD_HASH)
     else:
         # Spend the same scrypt work for unknown/inactive accounts so response
         # timing cannot be used to enumerate registered emails.
