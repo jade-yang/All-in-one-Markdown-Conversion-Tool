@@ -284,6 +284,9 @@ def test_nginx_adds_auth_rate_limiting():
         "packages/markitdown-web/frontend/nginx.conf",
     ):
         content = (root / relative_path).read_text(encoding="utf-8")
+        assert "map $http_x_real_ip $client_ip_key" in content
+        assert "default $http_x_real_ip;" in content
+        assert "map $http_x_forwarded_for $client_ip_key" not in content
         assert "limit_req_zone $client_ip_key zone=auth_limit:10m" in content
         assert "location ~ ^/api/v1/auth/(login|register)/?$" in content
         assert "limit_req zone=auth_limit burst=10 nodelay;" in content
