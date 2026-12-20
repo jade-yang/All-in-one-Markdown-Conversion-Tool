@@ -96,6 +96,14 @@ fi
 
 cd "$PROJECT_DIR"
 
+# .env contains CONVERSION_WORKER_SECRET; create and edit it with owner-only
+# permissions and restore the caller's umask afterwards.
+ENV_UMASK="$(umask)"
+umask 077
+if [[ -f .env ]]; then
+  chmod 600 .env
+fi
+
 if [[ ! -f .env ]]; then
   info "生成 .env"
   cat > .env <<EOF
@@ -137,6 +145,15 @@ fi
 if [[ -n "$PORT_OVERRIDE" ]]; then
   sed -i "s/^PORT=.*/PORT=${PORT_OVERRIDE}/" .env
 fi
+
+umask "$ENV_UMASK"
+chmod 600 .env
+ENV_PERM="$(stat -c '%a' .env)"
+if [[ "$ENV_PERM" != "600" ]]; then
+  error ".env 权限为 ${ENV_PERM}，存在泄露 worker 密钥风险；应为 600"
+  exit 1
+fi
+info ".env 权限已校验为 ${ENV_PERM}"
 
 info "构建并启动容器"
 "${COMPOSE_CMD[@]}" build --no-cache

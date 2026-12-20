@@ -165,6 +165,19 @@ def test_production_ws_origins_exclude_dev_origins():
     assert "WS_ALLOWED_ORIGINS=${WS_ALLOWED_ORIGINS}" in deploy_script
 
 
+def test_deploy_script_restricts_env_permissions():
+    root = Path(__file__).resolve().parents[4]
+    script = (root / "deploy-markitdown.sh").read_text(encoding="utf-8")
+    umask_index = script.index("umask 077")
+    create_index = script.index("cat > .env")
+    restore_index = script.index('umask "$ENV_UMASK"')
+    chmod_index = script.rindex("chmod 600 .env")
+    verify_index = script.index("stat -c '%a' .env")
+    assert umask_index < create_index < restore_index < chmod_index < verify_index
+    assert '"$ENV_PERM" != "600"' in script
+    assert "exit 1" in script[verify_index : verify_index + 300]
+
+
 def test_rate_log_cleanup_applies_retention_and_row_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(rate_limiter, "STORAGE_DIR", tmp_path)
     monkeypatch.setattr(rate_limiter, "RATE_LOG_RETENTION_DAYS", 7)
