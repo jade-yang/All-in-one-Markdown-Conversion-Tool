@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from starlette.requests import Request
 
 from app.api.feedback import FeedbackRequest, submit_feedback
-from app.config import _origins_env
+from app.config import _bounded_int_env, _origins_env, _ws_origins_default
 from app.errors import install_error_handlers, public_error_message
 from app.services import rate_limiter
 from app.security import AuthContext
@@ -121,6 +121,74 @@ def test_origin_allowlist_rejects_wildcards_and_paths(monkeypatch):
     )
 
 
+def test_hash_concurrency_env_is_bounded(monkeypatch):
+    monkeypatch.setenv("TEST_HASH_CONCURRENCY", "8")
+    assert _bounded_int_env("TEST_HASH_CONCURRENCY", 2, 1, 8) == 8
+    monkeypatch.setenv("TEST_HASH_CONCURRENCY", "9")
+    with pytest.raises(ValueError, match="between 1 and 8"):
+        _bounded_int_env("TEST_HASH_CONCURRENCY", 2, 1, 8)
+    monkeypatch.setenv("TEST_HASH_CONCURRENCY", "0")
+    with pytest.raises(ValueError, match="between 1 and 8"):
+        _bounded_int_env("TEST_HASH_CONCURRENCY", 2, 1, 8)
+
+
+def test_production_ws_origins_exclude_dev_origins():
+    production = _ws_origins_default("production").split(",")
+    assert production == ["https://markdown.906100.xyz"]
+    assert not any(
+        "localhost" in origin or "127.0.0.1" in origin for origin in production
+    )
+
+    development = _ws_origins_default("development").split(",")
+    assert "https://markdown.906100.xyz" in development
+    assert "http://localhost:8080" in development
+    assert _ws_origins_default("test") == _ws_origins_default("development")
+
+    root = Path(__file__).resolve().parents[4]
+    for relative_path in (
+        "docker-compose.yml",
+        "packages/markitdown-web/docker-compose.yml",
+    ):
+        text = (root / relative_path).read_text(encoding="utf-8")
+        ws_lines = [
+            line.strip()
+            for line in text.splitlines()
+            if "WS_ALLOWED_ORIGINS=" in line and "${" in line
+        ]
+        assert ws_lines == [
+            "- WS_ALLOWED_ORIGINS=${WS_ALLOWED_ORIGINS:-https://markdown.906100.xyz}"
+        ], relative_path
+        assert "localhost" not in ws_lines[0]
+        assert "APP_ENV=${APP_ENV:-production}" in text
+
+    env_example = (
+        root / "packages/markitdown-web/.env.example"
+    ).read_text(encoding="utf-8")
+    assert "\nAPP_ENV=production\n" in env_example
+    assert "\nWS_ALLOWED_ORIGINS=https://markdown.906100.xyz\n" in env_example
+
+    deploy_script = (root / "deploy-markitdown.sh").read_text(encoding="utf-8")
+    assert 'APP_ENV="${APP_ENV:-production}"' in deploy_script
+    assert (
+        'WS_ALLOWED_ORIGINS="${WS_ALLOWED_ORIGINS:-https://markdown.906100.xyz}"'
+        in deploy_script
+    )
+    assert "WS_ALLOWED_ORIGINS=${WS_ALLOWED_ORIGINS}" in deploy_script
+
+
+def test_deploy_script_restricts_env_permissions():
+    root = Path(__file__).resolve().parents[4]
+    script = (root / "deploy-markitdown.sh").read_text(encoding="utf-8")
+    umask_index = script.index("umask 077")
+    create_index = script.index("cat > .env")
+    restore_index = script.index('umask "$ENV_UMASK"')
+    chmod_index = script.rindex("chmod 600 .env")
+    verify_index = script.index("stat -c '%a' .env")
+    assert umask_index < create_index < restore_index < chmod_index < verify_index
+    assert '"$ENV_PERM" != "600"' in script
+    assert "exit 1" in script[verify_index : verify_index + 300]
+
+
 def test_rate_log_cleanup_applies_retention_and_row_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(rate_limiter, "STORAGE_DIR", tmp_path)
     monkeypatch.setattr(rate_limiter, "RATE_LOG_RETENTION_DAYS", 7)
@@ -179,6 +247,50 @@ def test_hsts_is_conditional_and_duplicated_for_static_assets():
             content.count("add_header Strict-Transport-Security $hsts_header always;")
             == 2
         )
+
+
+def test_inner_nginx_passes_outer_client_ip_without_appending_gateway():
+    root = Path(__file__).resolve().parents[4]
+    for relative_path in (
+        "packages/markitdown-web/nginx/nginx.conf",
+        "packages/markitdown-web/frontend/nginx.conf",
+    ):
+        content = (root / relative_path).read_text(encoding="utf-8")
+        assert "$proxy_add_x_forwarded_for" not in content, relative_path
+        assert "proxy_set_header X-Forwarded-For $http_x_forwarded_for;" in content
+        assert "proxy_set_header X-Real-IP $http_x_real_ip;" in content
+        assert "proxy_set_header X-Forwarded-Proto $forwarded_proto;" in content
+
+
+def test_nginx_websocket_location_forwards_real_client_ip():
+    root = Path(__file__).resolve().parents[4]
+    for relative_path in (
+        "packages/markitdown-web/nginx/nginx.conf",
+        "packages/markitdown-web/frontend/nginx.conf",
+    ):
+        content = (root / relative_path).read_text(encoding="utf-8")
+        ws_block = content.split("location /api/v1/ws/ {", 1)[1].split("}", 1)[0]
+        assert "proxy_set_header X-Real-IP $http_x_real_ip;" in ws_block
+        assert "proxy_set_header X-Forwarded-For $http_x_forwarded_for;" in ws_block
+        assert "proxy_set_header X-Forwarded-Proto $forwarded_proto;" in ws_block
+        assert "X-Real-IP $remote_addr" not in ws_block
+        assert "$proxy_add_x_forwarded_for" not in ws_block
+
+
+def test_nginx_adds_auth_rate_limiting():
+    root = Path(__file__).resolve().parents[4]
+    for relative_path in (
+        "packages/markitdown-web/nginx/nginx.conf",
+        "packages/markitdown-web/frontend/nginx.conf",
+    ):
+        content = (root / relative_path).read_text(encoding="utf-8")
+        assert "map $http_x_real_ip $client_ip_key" in content
+        assert "default $http_x_real_ip;" in content
+        assert "map $http_x_forwarded_for $client_ip_key" not in content
+        assert "limit_req_zone $client_ip_key zone=auth_limit:10m" in content
+        assert "location ~ ^/api/v1/auth/(login|register)/?$" in content
+        assert "limit_req zone=auth_limit burst=10 nodelay;" in content
+        assert "limit_req_status 429;" in content
 
 
 def test_frontend_lockfile_uses_only_the_official_npm_registry():

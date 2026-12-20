@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import heapq
 import ipaddress
+import logging
+import math
 import os
 import re
 import secrets
+import weakref
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from typing import Optional
@@ -17,8 +21,17 @@ from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .config import AUTH_COOKIE_NAME, AUTH_SESSION_TTL_DAYS
+from .config import (
+    AUTH_COOKIE_NAME,
+    AUTH_HASH_MAX_CONCURRENCY,
+    AUTH_HASH_MAX_QUEUE,
+    AUTH_HASH_RETRY_AFTER_SECONDS,
+    AUTH_HASH_WAIT_TIMEOUT_SECONDS,
+    AUTH_SESSION_TTL_DAYS,
+)
 from .db.auth import authenticate_session, get_session
+
+logger = logging.getLogger(__name__)
 
 OWNER_COOKIE_NAME = "markitdown_owner"
 _OWNER_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -75,9 +88,13 @@ def require_owner_id(request: Request) -> str:
 
 
 _PASSWORD_SCHEME = "scrypt"
-_PASSWORD_SCRYPT_N = 2**14
+# OWASP minimum for scrypt is N=2^17, r=8, p=1 (~128 MiB per hash).
+# Peak memory is bounded by AUTH_HASH_MAX_CONCURRENCY.
+_PASSWORD_SCRYPT_N = 2**17
 _PASSWORD_SCRYPT_R = 8
 _PASSWORD_SCRYPT_P = 1
+_PASSWORD_SCRYPT_MIN_N = 2**12
+_PASSWORD_SCRYPT_MAXMEM = 256 * 1024 * 1024
 _SESSION_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
@@ -125,6 +142,20 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
 }
 
 
+# Placeholder verified against unknown or inactive accounts so login spends the
+# same scrypt work regardless of whether the email exists (enumeration timing).
+DUMMY_PASSWORD_HASH = "$".join(
+    [
+        _PASSWORD_SCHEME,
+        str(_PASSWORD_SCRYPT_N),
+        str(_PASSWORD_SCRYPT_R),
+        str(_PASSWORD_SCRYPT_P),
+        "00" * 16,
+        "00" * 32,
+    ]
+)
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.scrypt(
@@ -134,6 +165,7 @@ def hash_password(password: str) -> str:
         r=_PASSWORD_SCRYPT_R,
         p=_PASSWORD_SCRYPT_P,
         dklen=32,
+        maxmem=_PASSWORD_SCRYPT_MAXMEM,
     )
     return "$".join(
         [
@@ -147,24 +179,241 @@ def hash_password(password: str) -> str:
     )
 
 
-def verify_password(password: str, encoded: str) -> bool:
+def _parse_password_hash(
+    encoded: str,
+) -> tuple[int, int, int, bytes, bytes] | None:
     try:
         scheme, n_raw, r_raw, p_raw, salt_hex, digest_hex = encoded.split("$")
         if scheme != _PASSWORD_SCHEME:
-            return False
+            return None
         n, r, p = int(n_raw), int(r_raw), int(p_raw)
-        if (n, r, p) != (_PASSWORD_SCRYPT_N, _PASSWORD_SCRYPT_R, _PASSWORD_SCRYPT_P):
-            return False
+        # Only power-of-two N within a bounded range is accepted; current and
+        # legacy hashes remain verifiable without allowing oversized params.
+        if n < _PASSWORD_SCRYPT_MIN_N or n > _PASSWORD_SCRYPT_N:
+            return None
+        if n & (n - 1):
+            return None
+        if r != _PASSWORD_SCRYPT_R or p != _PASSWORD_SCRYPT_P:
+            return None
         salt = bytes.fromhex(salt_hex)
         expected = bytes.fromhex(digest_hex)
-        if len(salt) != 16 or len(expected) != 32:
-            return False
-        actual = hashlib.scrypt(
-            password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=32
-        )
-        return secrets.compare_digest(actual, expected)
-    except (ValueError, TypeError):
+    except (AttributeError, ValueError, TypeError):
+        return None
+    if len(salt) != 16 or len(expected) != 32:
+        return None
+    return n, r, p, salt, expected
+
+
+def verify_password(password: str, encoded: str) -> bool:
+    parsed = _parse_password_hash(encoded)
+    if parsed is None:
         return False
+    n, r, p, salt, expected = parsed
+    try:
+        actual = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=salt,
+            n=n,
+            r=r,
+            p=p,
+            dklen=32,
+            maxmem=_PASSWORD_SCRYPT_MAXMEM,
+        )
+    except (ValueError, TypeError, MemoryError):
+        return False
+    return secrets.compare_digest(actual, expected)
+
+
+def password_needs_rehash(encoded: str) -> bool:
+    parsed = _parse_password_hash(encoded)
+    if parsed is None:
+        return True
+    n, r, p, _, _ = parsed
+    return (n, r, p) != (
+        _PASSWORD_SCRYPT_N,
+        _PASSWORD_SCRYPT_R,
+        _PASSWORD_SCRYPT_P,
+    )
+
+
+# scrypt is CPU- and memory-hard; run it off the event loop on a bounded pool
+# so concurrent login/registration bursts cannot stall or exhaust the worker.
+# Waiting requests are capped and timed out with a fast 503 instead of piling
+# up behind nginx's proxy_read_timeout; logins outrank registrations.
+_PRIORITY_LOGIN = 0
+_PRIORITY_REGISTER = 1
+
+
+class PasswordHashSaturated(Exception):
+    """Raised when the password hashing queue is full or times out."""
+
+    def __init__(
+        self,
+        retry_after: float | None = None,
+        message: str = "Authentication service is temporarily busy. Please try again shortly.",
+    ) -> None:
+        super().__init__(message)
+        if retry_after is None:
+            retry_after = AUTH_HASH_RETRY_AFTER_SECONDS
+        self.retry_after = max(1, int(math.ceil(retry_after)))
+        self.message = message
+
+
+class _PasswordHashGate:
+    def __init__(self, max_concurrency: int) -> None:
+        self.max_concurrency = max_concurrency
+        self.active = 0
+        self.waiters: list[tuple[int, int, asyncio.Future[None]]] = []
+        self._sequence = 0
+
+    def _priority(self, priority: str) -> int:
+        if priority == "login":
+            return _PRIORITY_LOGIN
+        if priority == "register":
+            return _PRIORITY_REGISTER
+        raise ValueError(f"Unknown password hash priority: {priority}")
+
+    def _low_priority_queue_limit(self) -> int:
+        return max(1, AUTH_HASH_MAX_QUEUE // 4)
+
+    def _remove_waiter(self, future: asyncio.Future[None]) -> None:
+        remaining = [item for item in self.waiters if item[2] is not future]
+        if len(remaining) != len(self.waiters):
+            self.waiters = remaining
+            heapq.heapify(self.waiters)
+
+    def _dispatch(self) -> None:
+        while self.active < self.max_concurrency and self.waiters:
+            _, _, future = heapq.heappop(self.waiters)
+            if future.done():
+                continue
+            self.active += 1
+            future.set_result(None)
+
+    async def acquire(self, *, priority: str) -> None:
+        prio = self._priority(priority)
+        if self.active < self.max_concurrency and not self.waiters:
+            self.active += 1
+            return
+        if prio == _PRIORITY_REGISTER:
+            low_waiting = sum(
+                1 for item in self.waiters if item[0] == _PRIORITY_REGISTER
+            )
+            if (
+                low_waiting >= self._low_priority_queue_limit()
+                or len(self.waiters) >= AUTH_HASH_MAX_QUEUE
+            ):
+                logger.warning(
+                    "Password hash queue saturated priority=%s reason=register_queue_full "
+                    "active=%s waiters=%s max_queue=%s retry_after=%ss",
+                    priority,
+                    self.active,
+                    len(self.waiters),
+                    AUTH_HASH_MAX_QUEUE,
+                    PasswordHashSaturated().retry_after,
+                )
+                raise PasswordHashSaturated()
+        elif len(self.waiters) >= AUTH_HASH_MAX_QUEUE:
+            logger.warning(
+                "Password hash queue saturated priority=%s reason=login_queue_full "
+                "active=%s waiters=%s max_queue=%s retry_after=%ss",
+                priority,
+                self.active,
+                len(self.waiters),
+                AUTH_HASH_MAX_QUEUE,
+                PasswordHashSaturated().retry_after,
+            )
+            raise PasswordHashSaturated()
+
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[None] = loop.create_future()
+        self._sequence += 1
+        heapq.heappush(self.waiters, (prio, self._sequence, future))
+        timeout = AUTH_HASH_WAIT_TIMEOUT_SECONDS
+        try:
+            await asyncio.wait_for(future, timeout=timeout)
+        except (asyncio.TimeoutError, TimeoutError):
+            if future.done() and not future.cancelled():
+                self.release()
+            else:
+                self._remove_waiter(future)
+            logger.warning(
+                "Password hash queue wait timed out priority=%s timeout=%ss "
+                "active=%s waiters=%s retry_after=%ss",
+                priority,
+                timeout,
+                self.active,
+                len(self.waiters),
+                PasswordHashSaturated().retry_after,
+            )
+            raise PasswordHashSaturated() from None
+        except BaseException:
+            if future.done() and not future.cancelled():
+                self.release()
+            else:
+                self._remove_waiter(future)
+            raise
+
+    def release(self) -> None:
+        if self.active > 0:
+            self.active -= 1
+        self._dispatch()
+
+
+_PASSWORD_HASH_GATES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _PasswordHashGate]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _password_hash_gate() -> _PasswordHashGate:
+    loop = asyncio.get_running_loop()
+    gate = _PASSWORD_HASH_GATES.get(loop)
+    if gate is None:
+        gate = _PasswordHashGate(AUTH_HASH_MAX_CONCURRENCY)
+        _PASSWORD_HASH_GATES[loop] = gate
+    return gate
+
+
+def _release_hash_slot_when_done(task: asyncio.Task, gate: _PasswordHashGate) -> None:
+    if not task.cancelled():
+        try:
+            task.exception()
+        except BaseException:
+            pass
+    gate.release()
+
+
+async def _run_password_work(priority: str, function, *args):
+    gate = _password_hash_gate()
+    await gate.acquire(priority=priority)
+    task = asyncio.ensure_future(asyncio.to_thread(function, *args))
+    try:
+        result = await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # A worker thread cannot be cancelled; hold the slot until it exits so
+        # cancelled requests do not let scrypt concurrency exceed its memory cap.
+        if task.done():
+            gate.release()
+        else:
+            task.add_done_callback(
+                lambda finished: _release_hash_slot_when_done(finished, gate)
+            )
+        raise
+    except BaseException:
+        gate.release()
+        raise
+    gate.release()
+    return result
+
+
+async def hash_password_async(password: str, *, priority: str = "login") -> str:
+    return await _run_password_work(priority, hash_password, password)
+
+
+async def verify_password_async(
+    password: str, encoded: str, *, priority: str = "login"
+) -> bool:
+    return await _run_password_work(priority, verify_password, password, encoded)
 
 
 def new_session_token() -> str:
@@ -340,8 +589,8 @@ def get_scope_client_ip(scope: Scope) -> str:
                 return peer
             if not _is_trusted_proxy(candidate):
                 return str(ipaddress.ip_address(candidate))
-        if chain:
-            return str(ipaddress.ip_address(chain[0]))
+        # Every hop in the chain is a trusted proxy. Never fall back to the
+        # left-most (client-controlled) entry; keep the verified direct peer.
         return peer
 
     real_ip = headers.get("x-real-ip")

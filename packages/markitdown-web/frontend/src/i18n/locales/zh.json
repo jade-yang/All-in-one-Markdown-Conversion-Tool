@@ -22,6 +22,7 @@
     "switchToRegister": "还没有账户？立即注册",
     "switchToLogin": "已有账户？返回登录",
     "passwordHint": "至少 12 个字符",
+    "registrationSubmitted": "如果该邮箱尚未注册，账户已创建完成，请登录。",
     "logout": "退出登录",
     "workspace": "工作区",
     "selectWorkspace": "切换工作区",

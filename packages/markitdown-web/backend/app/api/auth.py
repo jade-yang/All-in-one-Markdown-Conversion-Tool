@@ -10,16 +10,22 @@ from pydantic import BaseModel, Field
 from ..config import REGISTRATION_ENABLED
 from ..db import auth as auth_db
 from ..security import (
+    DUMMY_PASSWORD_HASH,
     AuthContext,
+    PasswordHashSaturated,
     clear_session_cookie,
-    hash_password,
+    get_client_ip,
+    hash_password_async,
     new_session_token,
+    password_needs_rehash,
     request_session_token,
     require_auth,
     session_token_hash,
     set_session_cookie,
-    verify_password,
+    verify_password_async,
 )
+from ..services import auth_limiter
+from ..services.auth_limiter import AuthRateLimited
 
 router = APIRouter()
 _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -87,42 +93,108 @@ def _create_login_session(user_id: str, tenant_id: str) -> tuple[str, AuthContex
     return token, AuthContext(**context)
 
 
-@router.post("/register", status_code=201)
-async def register(body: RegisterRequest, response: Response, request: Request):
+def _revoke_presented_session(request: Request) -> None:
+    """Invalidate a session token presented on the login/registration request."""
+    token = request_session_token(request)
+    if token is not None and re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        auth_db.delete_session(session_token_hash(token))
+
+
+def _rate_limited(exc: AuthRateLimited) -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail=exc.message,
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
+
+def _hash_saturated(exc: PasswordHashSaturated) -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail=exc.message,
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
+
+_REGISTRATION_ACCEPTED = (
+    "If the address is not already registered, the account has been created. "
+    "Please sign in."
+)
+
+
+@router.post("/register", status_code=202)
+async def register(body: RegisterRequest, request: Request):
     if not REGISTRATION_ENABLED:
         raise HTTPException(status_code=403, detail="Registration is disabled")
+    try:
+        auth_limiter.begin_register_attempt(get_client_ip(request))
+    except AuthRateLimited as exc:
+        raise _rate_limited(exc) from exc
     email = _normalize_email(body.email)
     display_name = body.display_name.strip()
     if not display_name:
         raise HTTPException(status_code=422, detail="Display name is required")
+    # Hash unconditionally before the existence check so registering a known or
+    # unknown address takes the same scrypt time and returns the same response.
     try:
-        identity = auth_db.create_user_with_tenant(
+        password_hash = await hash_password_async(body.password, priority="register")
+    except PasswordHashSaturated as exc:
+        raise _hash_saturated(exc) from exc
+    try:
+        auth_db.create_user_with_tenant(
             email=email,
             display_name=display_name,
-            password_hash=hash_password(body.password),
+            password_hash=password_hash,
             tenant_name=(body.tenant_name or "").strip() or None,
         )
     except ValueError as exc:
-        if str(exc) == "EMAIL_EXISTS":
-            raise HTTPException(
-                status_code=409, detail="Email already registered"
-            ) from exc
-        raise
-    token, context = _create_login_session(identity["user_id"], identity["tenant_id"])
-    set_session_cookie(response, request, token)
-    return _payload(context, token)
+        if str(exc) != "EMAIL_EXISTS":
+            raise
+    return {"detail": _REGISTRATION_ACCEPTED}
 
 
 @router.post("/login")
 async def login(body: LoginRequest, response: Response, request: Request):
     email = _normalize_email(body.email)
-    user = auth_db.get_user_by_email(email)
-    if (
-        user is None
-        or user["status"] != "active"
-        or not verify_password(body.password, user["password_hash"])
-    ):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+    try:
+        attempt = auth_limiter.begin_login_attempt(get_client_ip(request), email)
+    except AuthRateLimited as exc:
+        raise _rate_limited(exc) from exc
+    try:
+        user = auth_db.get_user_by_email(email)
+        password_ok = False
+        if user is not None and user["status"] == "active":
+            stored_hash = user["password_hash"]
+            needs_rehash = password_needs_rehash(stored_hash)
+            password_ok = await verify_password_async(body.password, stored_hash)
+            if password_ok and needs_rehash:
+                # Transparently upgrade legacy parameter hashes after a successful
+                # login; the plaintext password is only available here.
+                upgraded_hash = await hash_password_async(body.password)
+                auth_db.update_password_hash(user["id"], upgraded_hash)
+            elif not password_ok and needs_rehash:
+                # Keep timing comparable to current-parameter accounts so legacy
+                # hashes do not reintroduce a login timing oracle.
+                await verify_password_async(body.password, DUMMY_PASSWORD_HASH)
+        else:
+            # Spend the same scrypt work for unknown/inactive accounts so response
+            # timing cannot be used to enumerate registered emails.
+            await verify_password_async(body.password, DUMMY_PASSWORD_HASH)
+        if user is None or user["status"] != "active" or not password_ok:
+            retry_after = auth_limiter.record_login_failure(attempt)
+            if retry_after is not None:
+                raise _rate_limited(
+                    AuthRateLimited(
+                        retry_after,
+                        "Too many failed sign-in attempts. Please try again later.",
+                    )
+                )
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+        auth_limiter.record_login_success(attempt)
+    except PasswordHashSaturated as exc:
+        raise _hash_saturated(exc) from exc
+    finally:
+        auth_limiter.abandon_login_attempt(attempt)
     memberships = [
         item
         for item in auth_db.get_memberships(user["id"])
@@ -130,6 +202,7 @@ async def login(body: LoginRequest, response: Response, request: Request):
     ]
     if not memberships:
         raise HTTPException(status_code=403, detail="No active tenant membership")
+    _revoke_presented_session(request)
     token, context = _create_login_session(user["id"], memberships[0]["tenant_id"])
     set_session_cookie(response, request, token)
     return _payload(context, token)

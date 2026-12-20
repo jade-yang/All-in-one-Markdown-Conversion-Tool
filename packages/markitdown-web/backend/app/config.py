@@ -16,6 +16,13 @@ def _positive_int_env(name: str, default: int) -> int:
     return value
 
 
+def _bounded_int_env(name: str, default: int, minimum: int, maximum: int) -> int:
+    value = int(os.getenv(name, str(default)))
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
 def _positive_float_env(name: str, default: float) -> float:
     value = float(os.getenv(name, str(default)))
     if value <= 0:
@@ -89,20 +96,55 @@ CONVERSION_WORKER_TIMEOUT_SECONDS = _positive_float_env(
 WORKER_MAX_CONCURRENCY = _positive_int_env("WORKER_MAX_CONCURRENCY", 2)
 
 DOCS_ENABLED = _bool_env("DOCS_ENABLED", False)
+APP_ENV = os.getenv("APP_ENV", "production").strip().lower() or "production"
 REGISTRATION_ENABLED = _bool_env("REGISTRATION_ENABLED", True)
 AUTH_SESSION_TTL_DAYS = _positive_int_env("AUTH_SESSION_TTL_DAYS", 30)
 AUTH_COOKIE_NAME = "markitdown_session"
+AUTH_HASH_MAX_CONCURRENCY = _bounded_int_env("AUTH_HASH_MAX_CONCURRENCY", 2, 1, 8)
+AUTH_HASH_MAX_QUEUE = _positive_int_env("AUTH_HASH_MAX_QUEUE", 8)
+AUTH_HASH_WAIT_TIMEOUT_SECONDS = _positive_float_env(
+    "AUTH_HASH_WAIT_TIMEOUT_SECONDS", 5.0
+)
+AUTH_HASH_RETRY_AFTER_SECONDS = _positive_float_env(
+    "AUTH_HASH_RETRY_AFTER_SECONDS", 2.0
+)
+AUTH_MAX_FAILED_LOGINS = _positive_int_env("AUTH_MAX_FAILED_LOGINS", 5)
+AUTH_FAILURE_WINDOW_SECONDS = _positive_int_env("AUTH_FAILURE_WINDOW_SECONDS", 900)
+AUTH_LOCKOUT_BASE_SECONDS = _positive_int_env("AUTH_LOCKOUT_BASE_SECONDS", 60)
+AUTH_LOCKOUT_MAX_SECONDS = _positive_int_env("AUTH_LOCKOUT_MAX_SECONDS", 900)
+AUTH_IP_WINDOW_SECONDS = _positive_int_env("AUTH_IP_WINDOW_SECONDS", 900)
+AUTH_LOGIN_IP_LIMIT = _positive_int_env("AUTH_LOGIN_IP_LIMIT", 30)
+AUTH_REGISTER_IP_LIMIT = _positive_int_env("AUTH_REGISTER_IP_LIMIT", 10)
 
 # Same-origin deployments need no CORS allowlist. Cross-origin clients must be
 # opted in explicitly with exact origins; wildcards and credentials in URLs are
 # rejected at startup.
 CORS_ALLOWED_ORIGINS = _origins_env("CORS_ALLOWED_ORIGINS", "")
-WS_ALLOWED_ORIGINS = _origins_env(
-    "WS_ALLOWED_ORIGINS",
-    "https://markdown.906100.xyz,http://localhost:5173,http://127.0.0.1:5173,"
-    "http://localhost:8080,http://127.0.0.1:8080,http://localhost:9090,http://127.0.0.1:9090",
+
+PRODUCTION_WS_ORIGINS = ("https://markdown.906100.xyz",)
+DEVELOPMENT_WS_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "http://localhost:9090",
+    "http://127.0.0.1:9090",
 )
+_DEVELOPMENT_ENV_NAMES = frozenset({"development", "dev", "local", "test", "testing"})
+
+
+def _ws_origins_default(app_env: str) -> str:
+    origins = PRODUCTION_WS_ORIGINS
+    if app_env.strip().lower() in _DEVELOPMENT_ENV_NAMES:
+        origins = origins + DEVELOPMENT_WS_ORIGINS
+    return ",".join(origins)
+
+
+# Production defaults never include localhost/dev origins; local development or
+# tests opt in by setting APP_ENV=development (or an explicit allowlist).
+WS_ALLOWED_ORIGINS = _origins_env("WS_ALLOWED_ORIGINS", _ws_origins_default(APP_ENV))
 WS_MAX_CONNECTIONS_PER_OWNER = _positive_int_env("WS_MAX_CONNECTIONS_PER_OWNER", 5)
+WS_MAX_CONNECTIONS_PER_USER = _positive_int_env("WS_MAX_CONNECTIONS_PER_USER", 5)
 WS_MAX_CONNECTIONS_PER_IP = _positive_int_env("WS_MAX_CONNECTIONS_PER_IP", 20)
 WS_MAX_MESSAGE_BYTES = _positive_int_env("WS_MAX_MESSAGE_BYTES", 4096)
 WS_IDLE_TIMEOUT_SECONDS = _positive_float_env("WS_IDLE_TIMEOUT_SECONDS", 90)

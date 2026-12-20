@@ -59,12 +59,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       displayName: string,
       tenantName?: string,
     ) => {
-      const payload = await registerRequest(email, password, displayName, tenantName);
-      queryClient.clear();
-      setAuth(payload);
-      setStatus('authenticated');
+      // Registration returns a generic accepted response and does not create a
+      // session, so account existence is not revealed by the sign-up call.
+      await registerRequest(email, password, displayName, tenantName);
     },
-    [queryClient],
+    [],
   );
 
   const switchTenant = useCallback(

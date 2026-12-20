@@ -22,6 +22,7 @@
     "switchToRegister": "No account yet? Register",
     "switchToLogin": "Already have an account? Sign in",
     "passwordHint": "At least 12 characters",
+    "registrationSubmitted": "If this email is not already registered, your account is ready. Please sign in.",
     "logout": "Sign out",
     "workspace": "Workspace",
     "selectWorkspace": "Switch workspace",

@@ -21,6 +21,10 @@ BACKEND_CPUS="${BACKEND_CPUS:-2.0}"
 WORKER_CPUS="${WORKER_CPUS:-2.0}"
 REGISTRATION_ENABLED="${REGISTRATION_ENABLED:-true}"
 AUTH_SESSION_TTL_DAYS="${AUTH_SESSION_TTL_DAYS:-30}"
+APP_ENV="${APP_ENV:-production}"
+# Production WebSocket allowlist: public origin only. Set APP_ENV=development
+# locally (or override WS_ALLOWED_ORIGINS explicitly) to allow dev origins.
+WS_ALLOWED_ORIGINS="${WS_ALLOWED_ORIGINS:-https://markdown.906100.xyz}"
 CONVERSION_WORKER_SECRET="${CONVERSION_WORKER_SECRET:-$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')}"
 LLM_ENABLED="${LLM_ENABLED:-false}"
 MARKITDOWN_ALLOW_CLOUD_AI="${MARKITDOWN_ALLOW_CLOUD_AI:-false}"
@@ -92,6 +96,14 @@ fi
 
 cd "$PROJECT_DIR"
 
+# .env contains CONVERSION_WORKER_SECRET; create and edit it with owner-only
+# permissions and restore the caller's umask afterwards.
+ENV_UMASK="$(umask)"
+umask 077
+if [[ -f .env ]]; then
+  chmod 600 .env
+fi
+
 if [[ ! -f .env ]]; then
   info "生成 .env"
   cat > .env <<EOF
@@ -105,6 +117,8 @@ BACKEND_CPUS=${BACKEND_CPUS}
 WORKER_CPUS=${WORKER_CPUS}
 REGISTRATION_ENABLED=${REGISTRATION_ENABLED}
 AUTH_SESSION_TTL_DAYS=${AUTH_SESSION_TTL_DAYS}
+APP_ENV=${APP_ENV}
+WS_ALLOWED_ORIGINS=${WS_ALLOWED_ORIGINS}
 CONVERSION_WORKER_SECRET=${CONVERSION_WORKER_SECRET}
 LLM_ENABLED=${LLM_ENABLED}
 MARKITDOWN_ALLOW_CLOUD_AI=${MARKITDOWN_ALLOW_CLOUD_AI}
@@ -113,6 +127,10 @@ EXIFTOOL_PATH=${EXIFTOOL_PATH}
 EOF
 else
   info "保留现有 .env"
+fi
+
+if grep -qE '^WS_ALLOWED_ORIGINS=.*(localhost|127\.0\.0\.1)' .env; then
+  warn "检测到 .env 中 WS_ALLOWED_ORIGINS 包含本地开发地址；生产环境请仅保留公网域名"
 fi
 
 if ! grep -qE '^CONVERSION_WORKER_SECRET=.+$' .env; then
@@ -127,6 +145,15 @@ fi
 if [[ -n "$PORT_OVERRIDE" ]]; then
   sed -i "s/^PORT=.*/PORT=${PORT_OVERRIDE}/" .env
 fi
+
+umask "$ENV_UMASK"
+chmod 600 .env
+ENV_PERM="$(stat -c '%a' .env)"
+if [[ "$ENV_PERM" != "600" ]]; then
+  error ".env 权限为 ${ENV_PERM}，存在泄露 worker 密钥风险；应为 600"
+  exit 1
+fi
+info ".env 权限已校验为 ${ENV_PERM}"
 
 info "构建并启动容器"
 "${COMPOSE_CMD[@]}" build --no-cache

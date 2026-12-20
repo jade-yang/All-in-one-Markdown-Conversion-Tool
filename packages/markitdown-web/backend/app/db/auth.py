@@ -121,6 +121,18 @@ def get_user(user_id: str) -> dict | None:
         conn.close()
 
 
+def update_password_hash(user_id: str, password_hash: str) -> None:
+    conn = get_db()
+    try:
+        conn.execute(
+            "UPDATE users SET password_hash=? WHERE id=?",
+            (password_hash, user_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def get_memberships(user_id: str) -> list[dict]:
     conn = get_db()
     try:

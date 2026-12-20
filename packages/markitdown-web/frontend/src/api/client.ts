@@ -144,13 +144,13 @@ export function login(email: string, password: string): Promise<AuthPayload> {
   });
 }
 
-export function register(
+export async function register(
   email: string,
   password: string,
   displayName: string,
   tenantName?: string,
-): Promise<AuthPayload> {
-  return authRequest<AuthPayload>('/register', {
+): Promise<void> {
+  await authRequest<{ detail: string }>('/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
