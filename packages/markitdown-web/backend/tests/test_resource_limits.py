@@ -99,6 +99,28 @@ def test_invalid_url_does_not_consume_conversion_quota():
     assert tasks.tasks == []
 
 
+def test_invalid_file_does_not_consume_conversion_quota(tmp_path):
+    from fastapi import UploadFile
+
+    tasks = BackgroundTasks()
+    upload = UploadFile(filename="invalid.pdf", file=io.BytesIO(b"not a pdf"))
+    with patch.object(convert, "UPLOAD_DIR", tmp_path), patch.object(
+        convert, "reserve_conversion"
+    ) as reserve, patch.object(
+        convert,
+        "validate_upload_content",
+        side_effect=convert.UploadValidationError("invalid content"),
+    ):
+        with pytest.raises(Exception) as exc_info:
+            asyncio.run(
+                convert.convert_file_endpoint(_request(), upload, tasks, PRINCIPAL)
+            )
+    assert getattr(exc_info.value, "status_code", None) == 400
+    reserve.assert_not_called()
+    assert tasks.tasks == []
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_content_slice_uses_utf8_byte_offsets(tmp_path):
     result = tmp_path / "task.md"
     result.write_text("甲😀乙", encoding="utf-8")

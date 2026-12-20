@@ -135,12 +135,6 @@ async def convert_file_endpoint(
             detail=f"不支持的文件格式: {ext}。支持的格式: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
         )
 
-    allowed, reason = reserve_conversion(
-        ip, "convert/file", subject=_quota_subject(principal)
-    )
-    if not allowed:
-        raise HTTPException(status_code=429, detail=reason)
-
     task_id = str(uuid.uuid4())
     temporary_path = UPLOAD_DIR / f".{task_id}.upload"
     file_path = UPLOAD_DIR / f"{task_id}{ext}"
@@ -162,6 +156,13 @@ async def convert_file_endpoint(
             await asyncio.to_thread(validate_upload_content, temporary_path, ext)
         except UploadValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        # Only consume conversion quota after the upload has been validated,
+        # matching /url. Invalid or oversized uploads must not burn quota.
+        allowed, reason = reserve_conversion(
+            ip, "convert/file", subject=_quota_subject(principal)
+        )
+        if not allowed:
+            raise HTTPException(status_code=429, detail=reason)
         await asyncio.to_thread(os.replace, temporary_path, file_path)
     finally:
         temporary_path.unlink(missing_ok=True)
