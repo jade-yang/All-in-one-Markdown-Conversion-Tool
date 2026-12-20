@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from starlette.requests import Request
 
 from app.api.feedback import FeedbackRequest, submit_feedback
-from app.config import _origins_env
+from app.config import _origins_env, _ws_origins_default
 from app.errors import install_error_handlers, public_error_message
 from app.services import rate_limiter
 from app.security import AuthContext
@@ -119,6 +119,50 @@ def test_origin_allowlist_rejects_wildcards_and_paths(monkeypatch):
         "https://example.com",
         "http://localhost:8080",
     )
+
+
+def test_production_ws_origins_exclude_dev_origins():
+    production = _ws_origins_default("production").split(",")
+    assert production == ["https://markdown.906100.xyz"]
+    assert not any(
+        "localhost" in origin or "127.0.0.1" in origin for origin in production
+    )
+
+    development = _ws_origins_default("development").split(",")
+    assert "https://markdown.906100.xyz" in development
+    assert "http://localhost:8080" in development
+    assert _ws_origins_default("test") == _ws_origins_default("development")
+
+    root = Path(__file__).resolve().parents[4]
+    for relative_path in (
+        "docker-compose.yml",
+        "packages/markitdown-web/docker-compose.yml",
+    ):
+        text = (root / relative_path).read_text(encoding="utf-8")
+        ws_lines = [
+            line.strip()
+            for line in text.splitlines()
+            if "WS_ALLOWED_ORIGINS=" in line and "${" in line
+        ]
+        assert ws_lines == [
+            "- WS_ALLOWED_ORIGINS=${WS_ALLOWED_ORIGINS:-https://markdown.906100.xyz}"
+        ], relative_path
+        assert "localhost" not in ws_lines[0]
+        assert "APP_ENV=${APP_ENV:-production}" in text
+
+    env_example = (
+        root / "packages/markitdown-web/.env.example"
+    ).read_text(encoding="utf-8")
+    assert "\nAPP_ENV=production\n" in env_example
+    assert "\nWS_ALLOWED_ORIGINS=https://markdown.906100.xyz\n" in env_example
+
+    deploy_script = (root / "deploy-markitdown.sh").read_text(encoding="utf-8")
+    assert 'APP_ENV="${APP_ENV:-production}"' in deploy_script
+    assert (
+        'WS_ALLOWED_ORIGINS="${WS_ALLOWED_ORIGINS:-https://markdown.906100.xyz}"'
+        in deploy_script
+    )
+    assert "WS_ALLOWED_ORIGINS=${WS_ALLOWED_ORIGINS}" in deploy_script
 
 
 def test_rate_log_cleanup_applies_retention_and_row_cap(tmp_path, monkeypatch):

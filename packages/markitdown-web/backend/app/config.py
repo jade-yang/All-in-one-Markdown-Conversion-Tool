@@ -89,6 +89,7 @@ CONVERSION_WORKER_TIMEOUT_SECONDS = _positive_float_env(
 WORKER_MAX_CONCURRENCY = _positive_int_env("WORKER_MAX_CONCURRENCY", 2)
 
 DOCS_ENABLED = _bool_env("DOCS_ENABLED", False)
+APP_ENV = os.getenv("APP_ENV", "production").strip().lower() or "production"
 REGISTRATION_ENABLED = _bool_env("REGISTRATION_ENABLED", True)
 AUTH_SESSION_TTL_DAYS = _positive_int_env("AUTH_SESSION_TTL_DAYS", 30)
 AUTH_COOKIE_NAME = "markitdown_session"
@@ -105,11 +106,29 @@ AUTH_REGISTER_IP_LIMIT = _positive_int_env("AUTH_REGISTER_IP_LIMIT", 10)
 # opted in explicitly with exact origins; wildcards and credentials in URLs are
 # rejected at startup.
 CORS_ALLOWED_ORIGINS = _origins_env("CORS_ALLOWED_ORIGINS", "")
-WS_ALLOWED_ORIGINS = _origins_env(
-    "WS_ALLOWED_ORIGINS",
-    "https://markdown.906100.xyz,http://localhost:5173,http://127.0.0.1:5173,"
-    "http://localhost:8080,http://127.0.0.1:8080,http://localhost:9090,http://127.0.0.1:9090",
+
+PRODUCTION_WS_ORIGINS = ("https://markdown.906100.xyz",)
+DEVELOPMENT_WS_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "http://localhost:9090",
+    "http://127.0.0.1:9090",
 )
+_DEVELOPMENT_ENV_NAMES = frozenset({"development", "dev", "local", "test", "testing"})
+
+
+def _ws_origins_default(app_env: str) -> str:
+    origins = PRODUCTION_WS_ORIGINS
+    if app_env.strip().lower() in _DEVELOPMENT_ENV_NAMES:
+        origins = origins + DEVELOPMENT_WS_ORIGINS
+    return ",".join(origins)
+
+
+# Production defaults never include localhost/dev origins; local development or
+# tests opt in by setting APP_ENV=development (or an explicit allowlist).
+WS_ALLOWED_ORIGINS = _origins_env("WS_ALLOWED_ORIGINS", _ws_origins_default(APP_ENV))
 WS_MAX_CONNECTIONS_PER_OWNER = _positive_int_env("WS_MAX_CONNECTIONS_PER_OWNER", 5)
 WS_MAX_CONNECTIONS_PER_IP = _positive_int_env("WS_MAX_CONNECTIONS_PER_IP", 20)
 WS_MAX_MESSAGE_BYTES = _positive_int_env("WS_MAX_MESSAGE_BYTES", 4096)
