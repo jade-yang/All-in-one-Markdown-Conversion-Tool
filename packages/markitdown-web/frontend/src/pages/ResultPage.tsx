@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { getTask, getContentSlice, downloadMarkdown } from '../api/client';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { TableOfContents } from '../components/TableOfContents';
+import { getHostname } from '../utils/url';
 import type { TaskResponse, WSEvent } from '../types';
 
 // Characters fetched per request. The full document (tens of MB for large
@@ -17,9 +18,10 @@ const PAGE_SIZE = 200_000;
 const MAX_DISPLAY_CHARS = 2_000_000;
 
 export function ResultPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { taskId } = useParams<{ taskId: string }>();
   const [task, setTask] = useState<TaskResponse | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [progressMsg, setProgressMsg] = useState('');
   const [progress, setProgress] = useState(0);
   const [phase, setPhase] = useState<'upload' | 'process' | 'complete' | 'error'>('upload');
@@ -59,6 +61,7 @@ export function ResultPage() {
     if (!taskId) return;
     try {
       const data = await getTask(taskId);
+      setLoadError(null);
       // Stop polling as soon as the compact status response reaches a terminal state.
       // Loading a large result may take longer than the polling interval.
       if (data.status !== 'processing' && pollRef.current) {
@@ -69,8 +72,11 @@ export function ResultPage() {
       if (data.status === 'completed') {
         await fetchSlice(0, false);
       }
-    } catch { /* handle silently */ }
-  }, [taskId, fetchSlice]);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : t('result.unknownError');
+      setLoadError(message);
+    }
+  }, [taskId, fetchSlice, t]);
 
   const handleWSEvent = useCallback((event: WSEvent) => {
     setProgressMsg(event.message || event.event);
@@ -132,6 +138,23 @@ export function ResultPage() {
     } catch { toast.error(t('toast.copyFailed')); }
   };
 
+  const locale = i18n.language?.startsWith('zh') ? 'zh-CN' : 'en-US';
+  const sourceHost = getHostname(task?.source_url);
+  const taskTitle =
+    task?.page_title ||
+    task?.filename ||
+    sourceHost ||
+    (task?.source_url ? t('history.urlConversion') : t('result.untitled'));
+  const sourceFormat = task?.detected_format
+    ? task.detected_format.replace('.', '').toUpperCase()
+    : task?.source_url
+    ? t('history.webPage')
+    : '';
+  const outputFilename = task?.filename
+    ? `${task.filename.replace(/\.[^.]+$/, '')}.md`
+    : task?.page_title
+    ? `${task.page_title}.md`
+    : 'output.md';
   const isProcessing = !task || task.status === 'processing';
 
   return (
@@ -144,7 +167,33 @@ export function ResultPage() {
         {t('result.back')}
       </Link>
 
-      {isProcessing ? (
+      {!task && loadError ? (
+        <div className="glass rounded-2xl p-12 text-center animate-scale-in">
+          <div className="w-16 h-16 mx-auto mb-5 rounded-2xl bg-red-50 dark:bg-red-900/20 flex items-center justify-center">
+            <AlertCircle size={32} className="text-danger" />
+          </div>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">{t('result.loadFailed')}</h2>
+          <p className="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto whitespace-pre-wrap mb-2">
+            {loadError}
+          </p>
+          <p className="text-xs text-gray-400 dark:text-gray-500 mb-6">{t('result.retryAdvice')}</p>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              onClick={() => { setLoadError(null); void refreshTask(); }}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-sm font-semibold btn-primary gradient-primary"
+            >
+              <RefreshCw size={14} />
+              {t('result.retryLoad')}
+            </button>
+            <Link
+              to="/"
+              className="inline-block px-5 py-2.5 rounded-xl text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+            >
+              {t('result.back')}
+            </Link>
+          </div>
+        </div>
+      ) : isProcessing ? (
         <div className="glass rounded-2xl p-12 text-center animate-scale-in">
           <div className="w-16 h-16 mx-auto mb-5 rounded-2xl bg-primary/10 flex items-center justify-center">
             <Loader2 size={32} className="text-primary animate-spin" />
@@ -198,8 +247,38 @@ export function ResultPage() {
             <AlertCircle size={32} className="text-danger" />
           </div>
           <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">{t('result.failed')}</h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto whitespace-pre-wrap mb-6">
+          <p className="text-sm text-gray-700 dark:text-gray-300 max-w-md mx-auto whitespace-pre-wrap mb-3">
             {task.error_message || t('result.unknownError')}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-3 text-[11px]">
+            {task.error_code && (
+              <span className="px-2 py-0.5 rounded-md bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 font-mono">
+                {task.error_code}
+              </span>
+            )}
+            {task.error_stage && (
+              <span className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400">
+                {t('result.failedStage')}: {task.error_stage}
+              </span>
+            )}
+            {task.http_status && (
+              <span className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400">
+                HTTP {task.http_status}
+              </span>
+            )}
+            {typeof task.duration_ms === 'number' && (
+              <span className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400">
+                {(task.duration_ms / 1000).toFixed(1)}s
+              </span>
+            )}
+          </div>
+          {task.source_url && (
+            <p className="text-xs text-gray-400 dark:text-gray-500 max-w-md mx-auto truncate mb-3" title={task.source_url}>
+              {task.source_url}
+            </p>
+          )}
+          <p className="text-xs text-gray-400 dark:text-gray-500 max-w-md mx-auto mb-6">
+            {t('result.retryAdvice')}
           </p>
           <Link
             to="/"
@@ -217,20 +296,39 @@ export function ResultPage() {
                 <div className="w-8 h-8 rounded-lg gradient-primary flex items-center justify-center">
                   <FileText size={16} className="text-white" />
                 </div>
-                {task.filename || task.source_url?.split('/').pop() || 'Result'}
+                {taskTitle}
               </h1>
-              <div className="flex items-center gap-3 mt-1.5">
-                {task.detected_format && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5">
+                {sourceFormat && (
                   <span className="text-xs px-2 py-0.5 rounded-md bg-primary/10 text-primary font-medium">
-                    {task.detected_format.replace('.', '').toUpperCase()}
+                    {sourceFormat}
                   </span>
                 )}
-                <span className="text-xs text-gray-400 dark:text-gray-500">
-                  {task.markdown_length?.toLocaleString()} 字符
+                <span className="text-xs px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 font-medium">
+                  → Markdown (.md)
                 </span>
+                {sourceHost && (
+                  <a
+                    href={task.source_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-gray-400 dark:text-gray-500 hover:text-primary truncate max-w-[220px]"
+                    title={task.source_url}
+                  >
+                    {sourceHost}
+                  </a>
+                )}
+                <span className="text-xs text-gray-400 dark:text-gray-500">
+                  {(task.markdown_length ?? 0).toLocaleString()} {t('history.chars')}
+                </span>
+                {typeof task.duration_ms === 'number' && (
+                  <span className="text-xs text-gray-400 dark:text-gray-500">
+                    {(task.duration_ms / 1000).toFixed(1)}s
+                  </span>
+                )}
                 {task.completed_at && (
                   <span className="text-xs text-gray-400 dark:text-gray-500">
-                    {new Date(task.completed_at).toLocaleString('zh-CN')}
+                    {new Date(task.completed_at).toLocaleString(locale)}
                   </span>
                 )}
               </div>
@@ -263,7 +361,7 @@ export function ResultPage() {
                 <div className="w-3 h-3 rounded-full bg-green-400/70" />
               </div>
               <span className="text-xs text-gray-400 dark:text-gray-500 ml-2 font-mono">
-                {task.filename || 'output'}.md
+                {outputFilename}
               </span>
             </div>
             <div className="p-6">

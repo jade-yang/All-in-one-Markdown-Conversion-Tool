@@ -25,6 +25,11 @@ class TaskResponse(BaseModel):
     created_at: Optional[str] = None
     completed_at: Optional[str] = None
     error_message: Optional[str] = None
+    error_code: Optional[str] = None
+    error_stage: Optional[str] = None
+    http_status: Optional[int] = None
+    duration_ms: Optional[int] = None
+    page_title: Optional[str] = None
 
 
 class TaskStatusResponse(BaseModel):
@@ -38,18 +43,30 @@ class TaskStatusResponse(BaseModel):
     created_at: Optional[str] = None
     completed_at: Optional[str] = None
     error_message: Optional[str] = None
+    error_code: Optional[str] = None
+    error_stage: Optional[str] = None
+    http_status: Optional[int] = None
+    duration_ms: Optional[int] = None
+    page_title: Optional[str] = None
     download_url: Optional[str] = None
 
 
 class HistoryItem(BaseModel):
     task_id: str
     filename: Optional[str] = None
+    source_url: Optional[str] = None
     file_size: Optional[int] = None
     detected_format: Optional[str] = None
     markdown_length: Optional[int] = None
     status: str
     created_at: str
     completed_at: Optional[str] = None
+    error_message: Optional[str] = None
+    error_code: Optional[str] = None
+    error_stage: Optional[str] = None
+    http_status: Optional[int] = None
+    duration_ms: Optional[int] = None
+    page_title: Optional[str] = None
 
 
 class HistoryResponse(BaseModel):

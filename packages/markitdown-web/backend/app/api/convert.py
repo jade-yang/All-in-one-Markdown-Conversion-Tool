@@ -243,6 +243,11 @@ async def get_conversion_status(
         created_at=task.get("created_at"),
         completed_at=task.get("completed_at"),
         error_message=task.get("error_message"),
+        error_code=task.get("error_code"),
+        error_stage=task.get("error_stage"),
+        http_status=task.get("http_status"),
+        duration_ms=task.get("duration_ms"),
+        page_title=task.get("page_title"),
         download_url=download_url,
     )
 

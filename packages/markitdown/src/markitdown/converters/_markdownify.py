@@ -2,7 +2,7 @@ import re
 import markdownify
 
 from typing import Any, Optional
-from urllib.parse import quote, unquote, urlparse, urlunparse
+from urllib.parse import quote, unquote, urljoin, urlparse, urlunparse
 
 
 class _CustomMarkdownify(markdownify.MarkdownConverter):
@@ -11,6 +11,7 @@ class _CustomMarkdownify(markdownify.MarkdownConverter):
 
     - Altering the default heading style to use '#', '##', etc.
     - Removing javascript hyperlinks.
+    - Resolving relative links and images against a base URL when known.
     - Truncating images with large data:uri sources.
     - Ensuring URIs are properly escaped, and do not conflict with Markdown syntax
     """
@@ -18,8 +19,32 @@ class _CustomMarkdownify(markdownify.MarkdownConverter):
     def __init__(self, **options: Any):
         options["heading_style"] = options.get("heading_style", markdownify.ATX)
         options["keep_data_uris"] = options.get("keep_data_uris", False)
+        options.setdefault("base_url", "")
         # Explicitly cast options to the expected type if necessary
         super().__init__(**options)
+
+    def _resolve_url(self, value: Optional[str]) -> Optional[str]:
+        """Make relative URLs absolute when the page URL is known."""
+        if not value:
+            return value
+        base_url = self.options.get("base_url") or ""
+        if not base_url:
+            return value
+        lowered = value.strip().lower()
+        if (
+            lowered.startswith("#")
+            or lowered.startswith("data:")
+            or lowered.startswith("javascript:")
+            or lowered.startswith("mailto:")
+            or lowered.startswith("tel:")
+        ):
+            return value
+        try:
+            if urlparse(value).scheme:
+                return value
+            return urljoin(base_url, value)
+        except ValueError:
+            return value
 
     def convert_hn(
         self,
@@ -56,6 +81,7 @@ class _CustomMarkdownify(markdownify.MarkdownConverter):
 
         # Escape URIs and skip non-http or file schemes
         if href:
+            href = self._resolve_url(href)
             try:
                 parsed_url = urlparse(href)  # type: ignore
                 if parsed_url.scheme and parsed_url.scheme.lower() not in ["http", "https", "file"]:  # type: ignore
@@ -94,6 +120,8 @@ class _CustomMarkdownify(markdownify.MarkdownConverter):
         alt = el.attrs.get("alt", None) or ""
         src = el.attrs.get("src", None) or el.attrs.get("data-src", None) or ""
         title = el.attrs.get("title", None) or ""
+        if src and not src.startswith("data:"):
+            src = self._resolve_url(src) or ""
         title_part = ' "%s"' % title.replace('"', r"\"") if title else ""
         # Remove all line breaks from alt
         alt = alt.replace("\n", " ")

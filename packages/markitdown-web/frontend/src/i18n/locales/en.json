@@ -3,7 +3,11 @@
     "convert": "Convert",
     "dashboard": "Dashboard",
     "history": "History",
-    "recent": "Recent"
+    "recent": "Recent",
+    "account": "Account",
+    "switchToEnglish": "Switch to English",
+    "switchToChinese": "Switch to Chinese",
+    "privacy": "Privacy"
   },
   "auth": {
     "title": "Welcome back",
@@ -33,26 +37,29 @@
     "badge": "AI-Ready Markdown Conversion",
     "title1": "Convert Any File",
     "title2": "to Markdown",
-    "subtitle": "Supports PDF, Word, Excel, PPT, HTML, EPUB, images, audio & 20+ formats",
-    "description": "Optimized for LLM consumption · Preserves document structure · Local processing, data secure",
+    "subtitle": "Supports 24 file extensions: PDF, Word, Excel, PPT, HTML, EPUB and more (images and audio extract metadata only)",
+    "description": "Optimized for LLM consumption · Preserves document structure · Processed in an isolated backend worker",
     "viewDashboard": "View Dashboard",
     "uploadFile": "Upload File",
     "pasteUrl": "Paste URL",
     "dropFile": "Drop files here, or click to select",
     "dropActive": "Release to upload",
     "dropMultipleHint": "Drop multiple files at once",
-    "supportedFormats": "PDF · DOCX · XLSX · PPTX · HTML · CSV · EPUB · Images · Audio · Max 50MB",
+    "supportedFormats": "PDF · DOCX · XLSX · PPTX · HTML · CSV · EPUB and more (24 extensions; images/audio metadata only) · Up to 50MB per file · Up to 20 files per batch",
     "urlPlaceholder": "Paste file URL or web link...",
     "youtubeDetected": "🎬 YouTube link detected — will extract captions",
-    "wikipediaDetected": "📚 Wikipedia link detected — will extract content",
+    "wikipediaDetected": "📚 Wikipedia link detected — will extract article content (falls back to generic web parsing if needed)",
     "convertBtn": "Convert",
     "submitting": "Submitting...",
     "remove": "Remove",
     "filesSelected": "{{count}} files selected",
-    "maxFiles": "Max 5 files",
+    "maxFiles": "Max {{count}} files",
     "removeAll": "Clear all",
     "addMore": "Click to add more files",
-    "footerPrivacy": "Secure after sign-in · Original files are not kept long-term · Results kept for 24 hours"
+    "footerPrivacy": "Sign-in required · Original uploads cleaned up after ~1 hour · Results and history kept for 24 hours",
+    "invalidUrl": "Enter a valid http:// or https:// URL",
+    "invalidFileType": "Unsupported file type: {{files}}",
+    "fileTooLarge": "Files exceed the {{max}}MB limit: {{files}}"
   },
   "dashboard": {
     "title": "Dashboard",
@@ -69,7 +76,10 @@
     "completed": "Done",
     "failed": "Failed",
     "noRecords": "No records yet",
-    "loading": "Loading..."
+    "loading": "Loading...",
+    "hourlyTotal": "{{count}} conversions in the last 24 hours",
+    "hourlyPeak": "Peak {{count}}/hour",
+    "chartTooltip": "{{time}}: {{count}}"
   },
   "history": {
     "title": "History",
@@ -81,7 +91,19 @@
     "cancel": "Cancel",
     "confirm": "Confirm",
     "view": "View",
-    "chars": "chars"
+    "chars": "chars",
+    "urlConversion": "URL conversion",
+    "webPage": "Web page",
+    "unknownFormat": "Unknown format",
+    "unknownSource": "Unknown source",
+    "statusCompleted": "Completed",
+    "statusFailed": "Failed",
+    "statusProcessing": "Processing",
+    "outputFormat": "Output: Markdown",
+    "failedNoOutput": "Conversion failed (no output)",
+    "processingHint": "Converting, please wait...",
+    "unknownFailure": "Conversion failed without details",
+    "failedStage": "Stage"
   },
   "result": {
     "back": "Back to Home",
@@ -103,14 +125,22 @@
     "truncatedNotice": "Preview truncated ({{shown}} / {{total}} chars shown). Download for the full content.",
     "previewCapNotice": "Online preview reached its display limit. Download the .md file for the full content.",
     "allLoaded": "All content is shown",
-    "copyPreviewNotice": "Copied preview (download for full content)"
+    "copyPreviewNotice": "Copied preview (download for full content)",
+    "untitled": "Untitled document",
+    "loadFailed": "Unable to load conversion result",
+    "retryAdvice": "The task may have expired (results are kept for 24 hours) or the service is temporarily unavailable. Retry, or submit the conversion again.",
+    "failedStage": "Failed stage"
   },
   "common": {
     "poweredBy": "Powered by markitdown · Convert anything to Markdown",
     "save": "Save",
     "close": "Close",
     "loading": "Loading...",
-    "error": "Something went wrong"
+    "error": "Something went wrong",
+    "pageNotFound": "Page not found",
+    "backHome": "Back to Home",
+    "skipToContent": "Skip to content",
+    "privacy": "Privacy"
   },
   "toast": {
     "uploadSuccess": "File uploaded, converting...",
@@ -123,7 +153,8 @@
     "downloadFailed": "Download failed",
     "downloadSuccess": "Download complete",
     "deleted": "Deleted",
-    "deleteFailed": "Delete failed"
+    "deleteFailed": "Delete failed",
+    "partialUploadFailed": "Some files failed to upload: {{details}}"
   },
   "time": {
     "justNow": "Just now",
@@ -134,11 +165,11 @@
     "welcome_title": "Welcome to MarkItDown",
     "welcome_desc": "Convert any file to Markdown in seconds, optimized for AI and LLM consumption.",
     "upload_title": "Drag & drop files",
-    "upload_desc": "Supports PDF, Word, Excel, PPT, images & 20+ formats. Just drag files in or click to select.",
+    "upload_desc": "Supports 24 extensions including PDF, Word, Excel, PPT, HTML and EPUB (images and audio extract metadata only). Up to 50MB per file and 20 files per batch.",
     "result_title": "View your results",
-    "result_desc": "Real-time progress updates, split-pane preview with rendered Markdown and source code.",
+    "result_desc": "Conversion runs in an isolated backend worker. When done, view the Markdown, copy it or download the .md file.",
     "history_title": "History & stats",
-    "history_desc": "All conversions are saved automatically. Dashboard provides usage trends and overview.",
+    "history_desc": "Conversion records and results are kept for 24 hours. The dashboard shows usage trends and an overview.",
     "skip": "Skip",
     "next": "Next",
     "start": "Get Started"
@@ -161,23 +192,23 @@
     "sectionChecklist": "Checklist",
     "sectionFeedback": "Feedback",
     "stepUpload": "Upload file",
-    "stepUploadDesc": "Drag & drop or click to select. Supports PDF, Word, Excel & 20+ formats.",
-    "stepSettings": "Configure options",
-    "stepSettingsDesc": "Choose output format and LLM enhancement options.",
+    "stepUploadDesc": "Drag & drop or click to select. Supports 24 extensions (images and audio extract metadata only), up to 50MB per file and 20 files per batch.",
+    "stepSettings": "Choose input",
+    "stepSettingsDesc": "Upload local files or paste a web link. Wikipedia and YouTube links are detected and parsed accordingly.",
     "stepConvert": "Start conversion",
-    "stepConvertDesc": "Click convert, real-time progress updates, navigate to result page.",
+    "stepConvertDesc": "Click convert; the isolated backend worker converts the file and opens the result page.",
     "stepDownload": "Download Markdown",
-    "stepDownloadDesc": "Preview rendering, copy source code, or download .md file.",
-    "featureBatch": "Batch convert multiple files",
-    "featureZip": "Download all results as ZIP",
-    "featurePreview": "Real-time Markdown preview",
+    "stepDownloadDesc": "View the Markdown, copy it or download the .md file.",
+    "featureBatch": "Select up to 20 files per batch (submitted one by one)",
+    "featureZip": "Supports web links plus Wikipedia / YouTube parsing",
+    "featurePreview": "Result page shows Markdown with copy and download actions",
     "featureDrag": "Drag & drop file upload",
     "faqConvertFail": "Why did the conversion fail?",
-    "faqConvertFailAnswer": "The file format may not be supported, or the required optional dependency is not installed (e.g., DOCX needs mammoth, PDF needs pdfplumber). Ensure markitdown[all] is installed on the backend.",
+    "faqConvertFailAnswer": "Common causes include URL fetch timeouts, the target site rejecting access (403/429), empty page content or unsupported file formats. The result page shows the error code and failed stage; retry later or try another file/link.",
     "faqBlank": "Why is the page blank?",
-    "faqBlankAnswer": "Check that the frontend built successfully (npm run build) and the backend service is running (visit /api/v1/health).",
+    "faqBlankAnswer": "Refresh the page and try again. If it stays blank, contact the administrator to check the service status.",
     "faqUploadFail": "Why did the upload fail?",
-    "faqUploadFailAnswer": "Check if the file format is in the supported list and if the file size is under the 50MB limit.",
+    "faqUploadFailAnswer": "Check that the extension is supported, the file is under 50MB, and its content matches the extension (spoofed types are rejected). Up to 20 files per batch.",
     "faqPdfFormat": "Why is the PDF formatting incomplete?",
     "faqPdfFormatAnswer": "Complex PDF layouts (multi-column, scanned) depend on the original structure. Consider using text-based PDFs for best results.",
     "shortcutSelectFile": "Select file",
@@ -188,14 +219,29 @@
     "checklistConvert": "Start conversion",
     "checklistDownload": "Download result",
     "sendFeedback": "Send Feedback",
-    "feedbackDesc": "Visit GitHub Issues to submit feedback or feature requests."
+    "feedbackDesc": "Visit GitHub Issues to submit feedback or feature requests.",
+    "noResults": "No results found",
+    "stepLabel": "Step {{n}}"
   },
   "seo": {
     "homeTitle": "MarkItDown Playground",
-    "homeDesc": "Convert any file to Markdown online. Supports PDF, DOCX, XLSX, PPTX, EPUB, images, audio & 20+ formats. Optimized for LLM consumption. Free & open source.",
+    "homeDesc": "Convert any file to Markdown online. Supports PDF, DOCX, XLSX, PPTX, EPUB & 20+ formats (images and audio extract metadata only). Optimized for LLM consumption. Free & open source.",
     "dashboardTitle": "Dashboard",
     "dashboardDesc": "View MarkItDown conversion stats: total conversions, success rate, 24h activity trends, recent conversions.",
     "historyTitle": "Conversion History",
     "historyDesc": "Browse and manage all your conversion history. View, download, or delete converted Markdown files."
+  },
+  "privacy": {
+    "title": "Privacy & Data Processing",
+    "subtitle": "How your files and links are processed and stored in MarkItDown",
+    "processingTitle": "Where are files processed?",
+    "processingBody": "Uploaded files and fetched web content are sent to the MarkItDown backend and converted to Markdown by an isolated converter process — not only locally in your browser. URL fetching validates target addresses and blocks internal and reserved networks. Content is not sent to third-party AI/LLM services by default.",
+    "loginTitle": "Do I need an account?",
+    "loginBody": "Yes. Uploads, URL conversion, history and the dashboard require sign-in. Each account can have multiple workspaces; conversion records and results are isolated per workspace and other users cannot view or download them.",
+    "retentionTitle": "How long is data kept?",
+    "retentionBody": "Original uploads and fetched web sources are cleaned about 1 hour after the task completes. Results and history are automatically deleted after 24 hours. Deleting a history record also removes its result file. Tasks stuck unfinished are marked failed and cleaned after 6 hours.",
+    "securityTitle": "Security & error messages",
+    "securityBody": "The backend validates file type and size (50MB per file, 20 files per batch) and limits archive entry counts. The UI only shows user-friendly error codes and advice, never internal stack traces or sensitive server details; detailed errors are logged server-side for troubleshooting.",
+    "back": "Back to Convert"
   }
 }

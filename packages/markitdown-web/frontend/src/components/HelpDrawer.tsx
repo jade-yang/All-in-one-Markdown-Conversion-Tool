@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   X, Search, Zap, BookOpen, MessageCircleQuestion,
@@ -16,6 +17,7 @@ interface HelpDrawerProps {
 
 export function HelpDrawer({ open, onClose }: HelpDrawerProps) {
   const { t } = useTranslation();
+  const location = useLocation();
   const [activeSection, setActiveSection] = useState<string>('quickstart');
   const [searchQuery, setSearchQuery] = useState('');
   const [isMobile, setIsMobile] = useState(false);
@@ -30,21 +32,15 @@ export function HelpDrawer({ open, onClose }: HelpDrawerProps) {
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && open) onClose();
-      if (e.ctrlKey && e.key === 'l') {
-        e.preventDefault();
-        // Language toggle handled by Layout
-      }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [open, onClose]);
 
-  // Close drawer on route change
+  // Close drawer on any route change (including client-side navigation).
   useEffect(() => {
-    const handlePopstate = () => onClose();
-    window.addEventListener('popstate', handlePopstate);
-    return () => window.removeEventListener('popstate', handlePopstate);
-  }, [onClose]);
+    onClose();
+  }, [location.pathname, location.search, onClose]);
 
   const faqItems = [
     { q: t('help.faqConvertFail'), a: t('help.faqConvertFailAnswer') },
@@ -170,7 +166,7 @@ export function HelpDrawer({ open, onClose }: HelpDrawerProps) {
                   </div>
                   <div>
                     <p className="text-xs font-semibold text-gray-900 dark:text-gray-100">
-                      Step {i + 1} — {step.title}
+                      {t('help.stepLabel', { n: i + 1 })} — {step.title}
                     </p>
                     <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">{step.desc}</p>
                   </div>

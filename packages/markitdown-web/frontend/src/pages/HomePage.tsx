@@ -25,18 +25,32 @@ export function HomePage() {
 
     try {
       if (tab === 'file' && files.length > 0) {
-        // Upload all files sequentially
+        // Upload all files sequentially; a failure in one file must not hide
+        // the result of files that succeeded, and each failure names its file.
         setUploadProgress({ current: 0, total: files.length });
         const results: string[] = [];
+        const failures: string[] = [];
 
         for (let i = 0; i < files.length; i++) {
-          const result = await uploadFile(files[i]);
-          results.push(result.task_id);
+          try {
+            const result = await uploadFile(files[i]);
+            results.push(result.task_id);
+          } catch (err: unknown) {
+            const message = err instanceof Error && err.message ? err.message : t('toast.conversionFailed');
+            failures.push(`${files[i].name}: ${message}`);
+          }
           setUploadProgress({ current: i + 1, total: files.length });
         }
 
-        toast.success(t('toast.uploadAllSuccess', { count: results.length }));
-        navigate(`/result/${results[0]}`);
+        if (results.length > 0) {
+          toast.success(t('toast.uploadAllSuccess', { count: results.length }));
+          if (failures.length > 0) {
+            toast.error(t('toast.partialUploadFailed', { details: failures.join('; ') }), { duration: 6000 });
+          }
+          navigate(`/result/${results[0]}`);
+        } else {
+          toast.error(failures.join('; ') || t('toast.conversionFailed'), { duration: 6000 });
+        }
       } else if (tab === 'url' && url.trim()) {
         const result = await convertUrl(url.trim());
         toast.success(t('toast.urlSuccess'));
@@ -44,7 +58,7 @@ export function HomePage() {
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : t('toast.conversionFailed');
-      toast.error(message || t('toast.conversionFailed'));
+      toast.error(message || t('toast.conversionFailed'), { duration: 6000 });
     } finally {
       setLoading(false);
       setUploadProgress({ current: 0, total: 0 });

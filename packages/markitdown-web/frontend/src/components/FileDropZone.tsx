@@ -1,7 +1,24 @@
 import { useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { useTranslation } from 'react-i18next';
+import toast from 'react-hot-toast';
 import { Upload, FileText, X, Files } from 'lucide-react';
+
+const MAX_BATCH_FILES = 20;
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
+
+// Mirrors backend ALLOWED_EXTENSIONS so unsupported files are rejected up front
+// with a clear message instead of failing one-by-one during submission.
+const ALLOWED_EXTENSIONS = new Set([
+  '.pdf', '.docx', '.xlsx', '.xls', '.pptx', '.txt', '.md', '.json',
+  '.jsonl', '.html', '.htm', '.csv', '.epub', '.ipynb', '.zip', '.msg',
+  '.rss', '.jpg', '.jpeg', '.png', '.wav', '.mp3', '.m4a', '.mp4',
+]);
+
+function fileExtension(name: string): string {
+  const index = name.lastIndexOf('.');
+  return index >= 0 ? name.slice(index).toLowerCase() : '';
+}
 
 interface FileDropZoneProps {
   files: File[];
@@ -13,18 +30,58 @@ export function FileDropZone({ files, onFilesSelect }: FileDropZoneProps) {
 
   const onDrop = useCallback(
     (accepted: File[]) => {
-      if (accepted.length > 0) {
-        onFilesSelect([...files, ...accepted].slice(0, 5));
+      if (accepted.length === 0) return;
+
+      const valid: File[] = [];
+      const invalidType: string[] = [];
+      const tooLarge: string[] = [];
+
+      for (const file of accepted) {
+        if (!ALLOWED_EXTENSIONS.has(fileExtension(file.name))) {
+          invalidType.push(file.name);
+          continue;
+        }
+        if (file.size === 0) {
+          invalidType.push(file.name);
+          continue;
+        }
+        if (file.size > MAX_FILE_SIZE) {
+          tooLarge.push(file.name);
+          continue;
+        }
+        valid.push(file);
       }
+
+      if (invalidType.length > 0) {
+        toast.error(t('home.invalidFileType', { files: invalidType.join(', ') }));
+      }
+      if (tooLarge.length > 0) {
+        toast.error(t('home.fileTooLarge', {
+          files: tooLarge.join(', '),
+          max: MAX_FILE_SIZE / (1024 * 1024),
+        }));
+      }
+      if (valid.length === 0) return;
+
+      let combined = [...files];
+      for (const file of valid) {
+        const duplicate = combined.some(
+          (existing) => existing.name === file.name && existing.size === file.size
+        );
+        if (!duplicate && combined.length < MAX_BATCH_FILES) combined.push(file);
+      }
+      if (files.length + valid.length > MAX_BATCH_FILES) {
+        toast.error(t('home.maxFiles', { count: MAX_BATCH_FILES }));
+        combined = combined.slice(0, MAX_BATCH_FILES);
+      }
+      onFilesSelect(combined);
     },
-    [files, onFilesSelect]
+    [files, onFilesSelect, t]
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
     multiple: true,
-    maxFiles: 5,
-    maxSize: 50 * 1024 * 1024,
   });
 
   const formatSize = (bytes: number) => {
@@ -59,7 +116,7 @@ export function FileDropZone({ files, onFilesSelect }: FileDropZoneProps) {
             </span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="text-[10px] text-gray-400">{t('home.maxFiles')}</span>
+            <span className="text-[10px] text-gray-400">{t('home.maxFiles', { count: MAX_BATCH_FILES })}</span>
             <button
               onClick={() => onFilesSelect([])}
               className="text-[11px] text-gray-400 hover:text-danger transition-colors"

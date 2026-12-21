@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link2, Video, Globe } from 'lucide-react';
-import { isSafeUrl } from '../utils/url';
+import { isSafeUrl, isWikipediaUrl, isYouTubeUrl } from '../utils/url';
 
 interface UrlInputProps {
   url: string;
@@ -14,9 +14,12 @@ export function UrlInput({ url, onUrlChange }: UrlInputProps) {
   const { t } = useTranslation();
   const [focused, setFocused] = useState(false);
 
-  const detectPlatform = (urlString: string) => {
-    if (urlString.includes('youtube.com') || urlString.includes('youtu.be')) return 'youtube';
-    if (urlString.includes('wikipedia.org')) return 'wikipedia';
+  // Platform detection uses parsed hostnames (not substring matching) so
+  // look-alike hosts such as "evilwikipedia.org" are not mislabelled.
+  const detectPlatform = (urlString: string): 'youtube' | 'wikipedia' | null => {
+    if (!isSafeUrl(urlString)) return null;
+    if (isYouTubeUrl(urlString)) return 'youtube';
+    if (isWikipediaUrl(urlString)) return 'wikipedia';
     return null;
   };
 
@@ -67,7 +70,7 @@ export function UrlInput({ url, onUrlChange }: UrlInputProps) {
       {url && !isSafeUrl(url) && (
         <div className="px-4 pb-3 animate-fade-in">
           <span className="text-xs text-red-500 dark:text-red-400">
-            {t('home.invalidUrl', '仅支持 http/https 协议')}
+            {t('home.invalidUrl')}
           </span>
         </div>
       )}

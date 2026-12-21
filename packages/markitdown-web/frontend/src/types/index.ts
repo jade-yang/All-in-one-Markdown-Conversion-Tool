@@ -36,6 +36,11 @@ export interface TaskResponse {
   created_at?: string;
   completed_at?: string;
   error_message?: string;
+  error_code?: string;
+  error_stage?: string;
+  http_status?: number;
+  duration_ms?: number;
+  page_title?: string;
 }
 
 export interface TaskStatusResponse {
@@ -49,18 +54,30 @@ export interface TaskStatusResponse {
   created_at?: string;
   completed_at?: string;
   error_message?: string;
+  error_code?: string;
+  error_stage?: string;
+  http_status?: number;
+  duration_ms?: number;
+  page_title?: string;
   download_url?: string;
 }
 
 export interface HistoryItem {
   task_id: string;
   filename?: string;
+  source_url?: string;
   file_size?: number;
   detected_format?: string;
   markdown_length?: number;
   status: string;
   created_at: string;
   completed_at?: string;
+  error_message?: string;
+  error_code?: string;
+  error_stage?: string;
+  http_status?: number;
+  duration_ms?: number;
+  page_title?: string;
 }
 
 export interface HistoryResponse {
@@ -91,6 +108,9 @@ export interface WSEvent {
   task_id?: string;
   length?: number;
   error?: string;
+  error_code?: string;
+  error_stage?: string;
+  retryable?: boolean;
   filename?: string;
 }
 
@@ -104,14 +124,18 @@ export interface DashboardStats {
   top_format_count: number;
   recent: {
     task_id: string;
-    filename: string;
-    detected_format: string;
+    filename: string | null;
+    source_url?: string | null;
+    detected_format: string | null;
     markdown_length: number;
     status: string;
     created_at: string;
+    duration_ms?: number | null;
   }[];
   hourly: {
     hour: string;
     cnt: number;
+    start?: string;
+    label?: string;
   }[];
 }

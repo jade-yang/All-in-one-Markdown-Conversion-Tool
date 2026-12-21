@@ -66,6 +66,15 @@ def init_db():
         )
     if "created_by" not in columns:
         conn.execute("ALTER TABLE conversions ADD COLUMN created_by TEXT")
+    for column, ddl in (
+        ("error_code", "TEXT"),
+        ("error_stage", "TEXT"),
+        ("http_status", "INTEGER"),
+        ("duration_ms", "INTEGER"),
+        ("page_title", "TEXT"),
+    ):
+        if column not in columns:
+            conn.execute(f"ALTER TABLE conversions ADD COLUMN {column} {ddl}")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_owner_id ON conversions(owner_id)")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_tenant_created "
@@ -115,7 +124,17 @@ def save_task(
 
 
 def update_task_result(
-    task_id, status, markdown_text, markdown_length, error_message=None
+    task_id,
+    status,
+    markdown_text,
+    markdown_length,
+    error_message=None,
+    *,
+    error_code=None,
+    error_stage=None,
+    http_status=None,
+    duration_ms=None,
+    page_title=None,
 ):
     # Persist only a bounded preview. The full Markdown text is already saved
     # to the results directory and served from disk; storing it here would bloat
@@ -124,8 +143,23 @@ def update_task_result(
     conn = get_db()
     conn.execute(
         "UPDATE conversions SET status=?, markdown_preview=?, markdown_full=?, "
-        "markdown_length=?, error_message=?, completed_at=? WHERE task_id=?",
-        (status, preview, None, markdown_length, error_message, _now(), task_id),
+        "markdown_length=?, error_message=?, error_code=?, error_stage=?, "
+        "http_status=?, duration_ms=COALESCE(?, duration_ms), "
+        "page_title=COALESCE(?, page_title), completed_at=? WHERE task_id=?",
+        (
+            status,
+            preview,
+            None,
+            markdown_length,
+            error_message,
+            error_code,
+            error_stage,
+            http_status,
+            duration_ms,
+            page_title,
+            _now(),
+            task_id,
+        ),
     )
     conn.commit()
     conn.close()
@@ -146,7 +180,8 @@ def get_task_status(task_id, tenant_id):
     conn = get_db()
     columns = (
         "task_id, tenant_id, created_by, client_ip, status, filename, source_url, file_size, "
-        "detected_format, markdown_length, created_at, completed_at, error_message"
+        "detected_format, markdown_length, created_at, completed_at, error_message, "
+        "error_code, error_stage, http_status, duration_ms, page_title"
     )
     row = conn.execute(
         f"SELECT {columns} FROM conversions WHERE task_id=? AND tenant_id=?",
@@ -159,14 +194,18 @@ def get_task_status(task_id, tenant_id):
 def get_history(tenant_id, page=1, limit=20, fmt=None):
     conn = get_db()
     offset = (page - 1) * limit
+    columns = (
+        "task_id, filename, source_url, file_size, detected_format, markdown_length, "
+        "status, created_at, completed_at, error_message, error_code, error_stage, "
+        "http_status, duration_ms, page_title"
+    )
     if fmt:
         total = conn.execute(
             "SELECT COUNT(*) FROM conversions WHERE tenant_id=? AND detected_format=?",
             (tenant_id, fmt),
         ).fetchone()[0]
         rows = conn.execute(
-            "SELECT task_id, filename, file_size, detected_format, markdown_length, "
-            "status, created_at, completed_at FROM conversions "
+            f"SELECT {columns} FROM conversions "
             "WHERE tenant_id=? AND detected_format=? "
             "ORDER BY created_at DESC LIMIT ? OFFSET ?",
             (tenant_id, fmt, limit, offset),
@@ -176,8 +215,7 @@ def get_history(tenant_id, page=1, limit=20, fmt=None):
             "SELECT COUNT(*) FROM conversions WHERE tenant_id=?", (tenant_id,)
         ).fetchone()[0]
         rows = conn.execute(
-            "SELECT task_id, filename, file_size, detected_format, markdown_length, "
-            "status, created_at, completed_at FROM conversions "
+            f"SELECT {columns} FROM conversions "
             "WHERE tenant_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?",
             (tenant_id, limit, offset),
         ).fetchall()
@@ -242,7 +280,8 @@ def expire_stale_tasks(cutoff_iso: str, now_iso: str) -> list[str]:
         if task_ids:
             conn.executemany(
                 "UPDATE conversions SET status='failed', "
-                "error_message='Task expired: exceeded stale processing limit', "
+                "error_message='任务处理超时，请重试', "
+                "error_code='CONVERSION_TIMEOUT', error_stage='worker', "
                 "completed_at=? WHERE task_id=?",
                 [(now_iso, task_id) for task_id in task_ids],
             )
@@ -283,7 +322,8 @@ def list_all_task_ids() -> set[str]:
 
 def get_dashboard_stats(tenant_id):
     conn = get_db()
-    today = _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d")
+    now = _dt.datetime.now(_dt.UTC)
+    today = now.strftime("%Y-%m-%d")
     total_all = conn.execute(
         "SELECT COUNT(*) FROM conversions WHERE tenant_id=?", (tenant_id,)
     ).fetchone()[0]
@@ -307,16 +347,40 @@ def get_dashboard_stats(tenant_id):
         (tenant_id,),
     ).fetchone()
     recent = conn.execute(
-        "SELECT task_id, filename, detected_format, markdown_length, status, created_at "
+        "SELECT task_id, filename, source_url, detected_format, markdown_length, "
+        "status, created_at, duration_ms "
         "FROM conversions WHERE tenant_id=? ORDER BY created_at DESC LIMIT 5",
         (tenant_id,),
     ).fetchall()
-    hourly = conn.execute(
-        "SELECT SUBSTR(created_at, 12, 2) as hour, COUNT(*) as cnt FROM conversions "
-        "WHERE tenant_id=? AND created_at >= datetime('now', '-24 hours') "
-        "GROUP BY hour ORDER BY hour",
-        (tenant_id,),
+    # Build a rolling 24-hour window in UTC. The previous query grouped by
+    # hour-of-day over a lexicographic date comparison, which merged the same
+    # hour from different days and could miss bins entirely.
+    current_hour = now.replace(minute=0, second=0, microsecond=0)
+    bucket_starts = [
+        current_hour - _dt.timedelta(hours=23 - index) for index in range(24)
+    ]
+    window_start = bucket_starts[0].isoformat()
+    window_end = (current_hour + _dt.timedelta(hours=1)).isoformat()
+    hourly_rows = conn.execute(
+        "SELECT strftime('%Y-%m-%dT%H', created_at) AS bucket, COUNT(*) AS cnt "
+        "FROM conversions WHERE tenant_id=? "
+        "AND julianday(created_at) >= julianday(?) "
+        "AND julianday(created_at) < julianday(?) "
+        "GROUP BY bucket",
+        (tenant_id, window_start, window_end),
     ).fetchall()
+    counts = {row["bucket"]: int(row["cnt"]) for row in hourly_rows}
+    hourly = []
+    for start in bucket_starts:
+        key = start.strftime("%Y-%m-%dT%H")
+        hourly.append(
+            {
+                "hour": start.strftime("%H"),
+                "cnt": counts.get(key, 0),
+                "start": start.isoformat(),
+                "label": start.strftime("%m-%d %H:00"),
+            }
+        )
     conn.close()
     return {
         "total_conversions": total_all,
@@ -327,5 +391,5 @@ def get_dashboard_stats(tenant_id):
         "top_format": top[0] if top else None,
         "top_format_count": top[1] if top else 0,
         "recent": [dict(r) for r in recent],
-        "hourly": [dict(h) for h in hourly],
+        "hourly": hourly,
     }
