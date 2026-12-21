@@ -2,6 +2,36 @@ import type { AuthPayload, TaskResponse, TaskStatusResponse, HistoryResponse, Fo
 
 const BASE = '/api/v1';
 
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (typeof payload === 'object' && payload !== null && 'detail' in payload) {
+    const detail = (payload as { detail?: unknown }).detail;
+    if (typeof detail === 'string' && detail.trim()) return detail;
+    if (Array.isArray(detail)) {
+      // FastAPI request validation errors: [{loc, msg}, ...]
+      const messages = detail
+        .map((item) =>
+          typeof item === 'object' && item !== null && 'msg' in item
+            ? String((item as { msg: unknown }).msg)
+            : ''
+        )
+        .filter(Boolean);
+      if (messages.length > 0) return messages.join('; ');
+    }
+    if (typeof detail === 'object' && detail !== null) {
+      const structured = detail as { error?: unknown; error_code?: unknown };
+      if (typeof structured.error === 'string' && structured.error.trim()) {
+        return structured.error;
+      }
+    }
+  }
+  return fallback;
+}
+
+async function rejectionMessage(res: Response, fallback: string): Promise<string> {
+  const payload: unknown = await res.json().catch(() => null);
+  return extractErrorMessage(payload, res.statusText || fallback);
+}
+
 export async function uploadFile(file: File): Promise<TaskResponse> {
   const formData = new FormData();
   formData.append('file', file);
@@ -12,8 +42,7 @@ export async function uploadFile(file: File): Promise<TaskResponse> {
   });
 
   if (!res.ok) {
-    const error = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(error.detail || 'Upload failed');
+    throw new Error(await rejectionMessage(res, 'Upload failed'));
   }
 
   return res.json();
@@ -27,8 +56,7 @@ export async function convertUrl(url: string): Promise<TaskResponse> {
   });
 
   if (!res.ok) {
-    const error = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(error.detail || 'Conversion failed');
+    throw new Error(await rejectionMessage(res, 'Conversion failed'));
   }
 
   return res.json();

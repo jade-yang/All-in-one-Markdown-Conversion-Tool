@@ -3,7 +3,11 @@
     "convert": "转换",
     "dashboard": "仪表盘",
     "history": "历史",
-    "recent": "最近转换"
+    "recent": "最近转换",
+    "account": "账户",
+    "switchToEnglish": "切换到英文",
+    "switchToChinese": "切换到中文",
+    "privacy": "隐私说明"
   },
   "auth": {
     "title": "欢迎回来",
@@ -33,26 +37,29 @@
     "badge": "AI-Ready Markdown 转换",
     "title1": "转换任何文件",
     "title2": "为 Markdown",
-    "subtitle": "支持 PDF、Word、Excel、PPT、HTML、EPUB、图片、音频等 20+ 种格式",
-    "description": "专为 LLM 消费优化 · 保留文档结构 · 本地处理，数据安全",
+    "subtitle": "支持 PDF、Word、Excel、PPT、HTML、EPUB 等 24 种文件扩展名（图片、音频仅提取元数据）",
+    "description": "专为 LLM 消费优化 · 保留文档结构 · 服务端隔离处理",
     "viewDashboard": "查看仪表盘",
     "uploadFile": "上传文件",
     "pasteUrl": "粘贴 URL",
     "dropFile": "拖拽文件到此处，或点击选择",
     "dropActive": "松开以上传文件",
     "dropMultipleHint": "支持同时拖拽多个文件",
-    "supportedFormats": "PDF · DOCX · XLSX · PPTX · HTML · CSV · EPUB · 图片 · 音频 · 最大 50MB",
+    "supportedFormats": "PDF · DOCX · XLSX · PPTX · HTML · CSV · EPUB 等 24 种扩展名（图片/音频仅提取元数据） · 单文件最大 50MB · 单次最多 20 个",
     "urlPlaceholder": "粘贴文件 URL 或网页链接...",
     "youtubeDetected": "🎬 检测到 YouTube 链接 — 将提取字幕文本",
-    "wikipediaDetected": "📚 检测到 Wikipedia 链接 — 将提取正文内容",
+    "wikipediaDetected": "📚 检测到 Wikipedia 链接 — 将提取正文内容（专用解析失败时自动回退为通用网页解析）",
     "convertBtn": "开始转换",
     "submitting": "提交中...",
     "remove": "移除",
     "filesSelected": "已选择 {{count}} 个文件",
-    "maxFiles": "最多 5 个文件",
+    "maxFiles": "最多 {{count}} 个文件",
     "removeAll": "清空",
     "addMore": "点击添加更多文件",
-    "footerPrivacy": "登录后安全保存 · 原始文件不长期存储 · 转换结果保留 24 小时"
+    "footerPrivacy": "需登录使用 · 原始上传约 1 小时后清理 · 转换结果与历史保留 24 小时后清理",
+    "invalidUrl": "请输入有效的 http:// 或 https:// 链接",
+    "invalidFileType": "不支持的文件类型：{{files}}",
+    "fileTooLarge": "文件超过 {{max}}MB 限制：{{files}}"
   },
   "dashboard": {
     "title": "仪表盘",
@@ -69,7 +76,10 @@
     "completed": "完成",
     "failed": "失败",
     "noRecords": "暂无记录",
-    "loading": "加载中..."
+    "loading": "加载中...",
+    "hourlyTotal": "过去 24 小时共 {{count}} 次转换",
+    "hourlyPeak": "峰值 {{count}} 次/小时",
+    "chartTooltip": "{{time}}：{{count}} 次"
   },
   "history": {
     "title": "转换历史",
@@ -81,7 +91,19 @@
     "cancel": "取消",
     "confirm": "确认删除",
     "view": "查看",
-    "chars": "字符"
+    "chars": "字符",
+    "urlConversion": "URL 转换",
+    "webPage": "网页",
+    "unknownFormat": "未知格式",
+    "unknownSource": "未知来源",
+    "statusCompleted": "已完成",
+    "statusFailed": "失败",
+    "statusProcessing": "处理中",
+    "outputFormat": "输出：Markdown",
+    "failedNoOutput": "转换失败（无结果）",
+    "processingHint": "正在转换，请稍候...",
+    "unknownFailure": "转换失败，未提供详细原因",
+    "failedStage": "失败阶段"
   },
   "result": {
     "back": "返回首页",
@@ -103,14 +125,22 @@
     "truncatedNotice": "预览已截断（已显示 {{shown}} / {{total}} 字符），完整内容请下载。",
     "previewCapNotice": "在线预览已显示上限，完整内容请下载 .md 文件。",
     "allLoaded": "已显示全部内容",
-    "copyPreviewNotice": "已复制预览内容（完整内容请下载）"
+    "copyPreviewNotice": "已复制预览内容（完整内容请下载）",
+    "untitled": "未命名文档",
+    "loadFailed": "无法加载转换结果",
+    "retryAdvice": "任务可能已过期（结果保留 24 小时），或服务暂时不可用。请重试，或重新提交转换。",
+    "failedStage": "失败阶段"
   },
   "common": {
     "poweredBy": "Powered by markitdown · Convert anything to Markdown",
     "save": "保存",
     "close": "关闭",
     "loading": "加载中...",
-    "error": "出错了"
+    "error": "出错了",
+    "pageNotFound": "页面不存在",
+    "backHome": "返回首页",
+    "skipToContent": "跳到主要内容",
+    "privacy": "隐私说明"
   },
   "toast": {
     "uploadSuccess": "文件已上传，开始转换...",
@@ -123,7 +153,8 @@
     "downloadFailed": "下载失败",
     "downloadSuccess": "下载完成",
     "deleted": "已删除",
-    "deleteFailed": "删除失败"
+    "deleteFailed": "删除失败",
+    "partialUploadFailed": "部分文件上传失败：{{details}}"
   },
   "time": {
     "justNow": "刚刚",
@@ -134,11 +165,11 @@
     "welcome_title": "欢迎使用 MarkItDown",
     "welcome_desc": "将任何文件快速转换为 Markdown 格式，专为 AI 和 LLM 消费优化。",
     "upload_title": "拖拽或选择文件",
-    "upload_desc": "支持 PDF、Word、Excel、PPT、图片等 20+ 种格式。直接将文件拖入或点击选择即可。",
+    "upload_desc": "支持 PDF、Word、Excel、PPT、HTML、EPUB 等 24 种扩展名（图片、音频仅提取元数据）；单文件最大 50MB，单次最多 20 个文件。",
     "result_title": "查看转换结果",
-    "result_desc": "实时进度推送，双栏预览 Markdown 渲染效果和源代码，支持复制和下载。",
+    "result_desc": "转换在服务端隔离执行，完成后可查看 Markdown 内容、复制或下载 .md 文件。",
     "history_title": "历史记录与统计",
-    "history_desc": "所有转换自动保存到历史记录，仪表盘提供使用趋势和统计概览。",
+    "history_desc": "转换记录与结果保留 24 小时，仪表盘提供使用趋势和统计概览。",
     "skip": "跳过引导",
     "next": "下一步",
     "start": "开始使用"
@@ -161,23 +192,23 @@
     "sectionChecklist": "引导清单",
     "sectionFeedback": "联系反馈",
     "stepUpload": "上传文件",
-    "stepUploadDesc": "拖拽或点击选择文件，支持 PDF、Word、Excel 等 20+ 格式",
-    "stepSettings": "转换设置",
-    "stepSettingsDesc": "选择输出格式、是否 LLM 增强、是否覆盖已有结果",
+    "stepUploadDesc": "拖拽或点击选择文件，支持 24 种扩展名（图片、音频仅提取元数据），单文件最大 50MB，单次最多 20 个文件",
+    "stepSettings": "选择输入方式",
+    "stepSettingsDesc": "上传本地文件或粘贴网页链接；Wikipedia 与 YouTube 链接会自动识别并按对应方式解析",
     "stepConvert": "开始转换",
-    "stepConvertDesc": "点击转换按钮，实时进度推送，完成后跳转结果页",
+    "stepConvertDesc": "点击转换按钮，后端隔离进程执行转换，完成后自动跳转结果页",
     "stepDownload": "下载 Markdown",
-    "stepDownloadDesc": "预览渲染效果，复制源代码，或下载 .md 文件",
-    "featureBatch": "支持批量转换多个文件",
-    "featureZip": "支持 ZIP 打包下载所有结果",
-    "featurePreview": "支持 Markdown 实时预览",
+    "stepDownloadDesc": "查看 Markdown 内容，复制或下载 .md 文件",
+    "featureBatch": "一次最多选择 20 个文件批量转换（逐文件提交）",
+    "featureZip": "支持网页链接，以及 Wikipedia / YouTube 链接解析",
+    "featurePreview": "结果页展示 Markdown 内容，支持复制与下载",
     "featureDrag": "支持拖拽上传文件",
     "faqConvertFail": "转换为什么失败了？",
-    "faqConvertFailAnswer": "可能是文件格式不被支持，或对应的可选依赖未安装（如 DOCX 需要 mammoth，PDF 需要 pdfplumber）。请确认后端已安装 markitdown[all]。",
+    "faqConvertFailAnswer": "常见原因包括链接访问超时、目标网站拒绝访问（如 403/429）、页面内容为空或文件格式不受支持。结果页会显示错误代码与失败阶段，请按提示稍后重试或更换文件/链接。",
     "faqBlank": "页面为什么是空白？",
-    "faqBlankAnswer": "检查前端是否正常构建（npm run build），以及后端服务是否在运行（访问 /api/v1/health）。",
+    "faqBlankAnswer": "请刷新页面重试；若仍显示空白，请联系管理员检查服务状态。",
     "faqUploadFail": "为什么上传失败？",
-    "faqUploadFailAnswer": "请检查文件格式是否在支持列表中，文件大小是否超过 50MB 限制。",
+    "faqUploadFailAnswer": "请确认扩展名在支持列表中、单文件不超过 50MB、且文件内容与扩展名一致（伪造类型的文件会被拒绝）。单次最多 20 个文件。",
     "faqPdfFormat": "PDF 转换格式为什么不完整？",
     "faqPdfFormatAnswer": "复杂排版的 PDF（如多栏、扫描件）依赖原始排版结构，转换结果可能不完整。建议使用文字型 PDF。",
     "shortcutSelectFile": "选择文件",
@@ -188,14 +219,29 @@
     "checklistConvert": "开始转换",
     "checklistDownload": "下载结果",
     "sendFeedback": "发送反馈",
-    "feedbackDesc": "前往 GitHub Issues 提交反馈或功能建议。"
+    "feedbackDesc": "前往 GitHub Issues 提交反馈或功能建议。",
+    "noResults": "没有匹配的结果",
+    "stepLabel": "第 {{n}} 步"
   },
   "seo": {
     "homeTitle": "MarkItDown Playground",
-    "homeDesc": "在线将任何文件转换为 Markdown 格式。支持 PDF、DOCX、XLSX、PPTX、EPUB、图片、音频等 20+ 种格式。专为 LLM 消费优化，开源免费。",
+    "homeDesc": "在线将任何文件转换为 Markdown 格式。支持 PDF、DOCX、XLSX、PPTX、EPUB 等 20+ 种格式（图片、音频仅提取元数据）。专为 LLM 消费优化，开源免费。",
     "dashboardTitle": "仪表盘",
     "dashboardDesc": "查看 MarkItDown 转换统计：总转换数、成功率、24小时活动趋势、最近转换记录。",
     "historyTitle": "转换历史",
     "historyDesc": "浏览和管理所有历史转换记录。查看、下载、删除已转换的 Markdown 文件。"
+  },
+  "privacy": {
+    "title": "隐私与数据处理说明",
+    "subtitle": "了解你的文件与链接在 MarkItDown 中如何被处理与保存",
+    "processingTitle": "文件在哪里处理？",
+    "processingBody": "上传的文件和网页链接内容会发送到 MarkItDown 后端服务，由隔离的转换进程解析为 Markdown，而不是仅在浏览器本地处理。后端拉取网页时会校验目标地址，阻止访问内网和保留地址。默认不会将内容发送给第三方 AI/LLM 服务。",
+    "loginTitle": "需要登录吗？",
+    "loginBody": "需要。上传、链接转换、历史记录和仪表盘均需登录后使用。每个账户可拥有多个工作区，转换记录与结果按工作区隔离，其他用户无法查看或下载你的记录。",
+    "retentionTitle": "数据保留多久？",
+    "retentionBody": "原始上传文件与网页源文件在任务完成后约 1 小时清理；转换结果与历史记录保留 24 小时后自动删除。手动删除历史记录时，对应结果文件也会一并删除。长时间未完成的任务会在 6 小时后标记失败并清理。",
+    "securityTitle": "安全与错误信息",
+    "securityBody": "服务端会校验文件类型与大小（单文件 50MB、单次 20 个文件），并限制批量归档条目数量。用户界面仅展示用户可理解的错误代码与建议，不会暴露内部堆栈或服务器敏感信息；详细错误仅记录在服务端日志中用于排查问题。",
+    "back": "返回转换"
   }
 }

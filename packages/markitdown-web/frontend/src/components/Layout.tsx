@@ -93,7 +93,11 @@ export function Layout({ children, onHelpOpen }: { children: React.ReactNode; on
       </main>
 
       <footer className="glass border-t border-gray-100 dark:border-gray-800/50 py-4 text-center text-xs text-gray-400 dark:text-gray-600">
-        {t('common.poweredBy')}
+        <span>{t('common.poweredBy')}</span>
+        <span className="mx-2" aria-hidden="true">·</span>
+        <Link to="/privacy" className="hover:text-primary transition-colors underline-offset-2 hover:underline">
+          {t('nav.privacy')}
+        </Link>
       </footer>
     </div>
   );

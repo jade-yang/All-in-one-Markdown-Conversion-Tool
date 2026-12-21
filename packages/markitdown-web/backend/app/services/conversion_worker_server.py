@@ -38,10 +38,29 @@ class ConvertRequest(BaseModel):
     task_id: str = Field(..., min_length=1, max_length=64)
     input_path: str = Field(..., max_length=4096)
     output_path: str = Field(..., max_length=4096)
+    source_url: str | None = Field(default=None, max_length=4096)
+    mimetype: str | None = Field(default=None, max_length=255)
+    charset: str | None = Field(default=None, max_length=64)
 
 
 class WorkerConversionError(RuntimeError):
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "CONVERT_FAILED",
+        stage: str = "parse",
+        http_status: int | None = None,
+        retryable: bool = False,
+        detail: str | None = None,
+    ):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.stage = stage
+        self.http_status = http_status
+        self.retryable = retryable
+        self.detail = detail
 
 
 def _kill_process_tree(process: subprocess.Popen) -> None:
@@ -75,15 +94,27 @@ def _kill_process_tree(process: subprocess.Popen) -> None:
     process.wait()
 
 
-def _read_error(path: Path, returncode: int) -> str:
+def _read_error(path: Path, returncode: int) -> dict:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        return str(payload.get("error") or "转换失败")
+        if isinstance(payload, dict):
+            payload["error"] = str(payload.get("error") or "转换失败")
+            return payload
     except Exception:
-        return f"转换进程异常退出（{returncode}）"
+        pass
+    return {
+        "error": f"转换进程异常退出（{returncode}）",
+        "error_code": "CONVERT_FAILED",
+        "error_stage": "parse",
+    }
 
 
-def _run_conversion(task_id: str, input_path: Path, output_path: Path) -> dict:
+def _run_conversion(
+    task_id: str,
+    input_path: Path,
+    output_path: Path,
+    stream: dict | None = None,
+) -> dict:
     token = uuid.uuid4().hex
     temporary_output = output_path.with_name(f".{task_id}.{token}.tmp")
     metadata_path = output_path.with_name(f".{task_id}.{token}.json")
@@ -101,6 +132,13 @@ def _run_conversion(task_id: str, input_path: Path, output_path: Path) -> dict:
         "--error",
         str(error_path),
     ]
+    if stream:
+        if stream.get("url"):
+            command.extend(["--url", str(stream["url"])])
+        if stream.get("mimetype"):
+            command.extend(["--mimetype", str(stream["mimetype"])])
+        if stream.get("charset"):
+            command.extend(["--charset", str(stream["charset"])])
     env = os.environ.copy()
     backend_dir = str(Path(__file__).resolve().parents[2])
     env["PYTHONPATH"] = backend_dir + os.pathsep + env.get("PYTHONPATH", "")
@@ -118,13 +156,27 @@ def _run_conversion(task_id: str, input_path: Path, output_path: Path) -> dict:
         except subprocess.TimeoutExpired as exc:
             _kill_process_tree(process)
             raise WorkerConversionError(
-                f"转换超时（{CONVERSION_TIMEOUT_SECONDS:g} 秒）"
+                f"转换超时（{CONVERSION_TIMEOUT_SECONDS:g} 秒）",
+                code="CONVERSION_TIMEOUT",
+                stage="worker",
+                retryable=True,
             ) from exc
         if returncode != 0:
-            raise WorkerConversionError(_read_error(error_path, returncode))
+            payload = _read_error(error_path, returncode)
+            raise WorkerConversionError(
+                str(payload.get("error") or "转换失败"),
+                code=str(payload.get("error_code") or "CONVERT_FAILED"),
+                stage=str(payload.get("error_stage") or "parse"),
+                http_status=payload.get("http_status"),
+                retryable=bool(payload.get("retryable")),
+                detail=payload.get("detail"),
+            )
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         os.replace(temporary_output, output_path)
-        return {"length": int(metadata["length"]), "bytes": int(metadata["bytes"])}
+        result = {"length": int(metadata["length"]), "bytes": int(metadata["bytes"])}
+        if metadata.get("title"):
+            result["title"] = str(metadata["title"])
+        return result
     finally:
         for path in (temporary_output, metadata_path, error_path):
             path.unlink(missing_ok=True)
@@ -171,17 +223,40 @@ async def convert(
     if not _authorized(authorization):
         raise HTTPException(status_code=401, detail="Invalid worker credentials")
     input_path, output_path = _validated_paths(payload)
+    stream = {
+        "url": payload.source_url or "",
+        "mimetype": payload.mimetype or "",
+        "charset": payload.charset or "",
+    }
     async with _semaphore:
         try:
             result = await asyncio.to_thread(
-                _run_conversion, payload.task_id, input_path, output_path
+                _run_conversion, payload.task_id, input_path, output_path, stream
             )
         except WorkerConversionError as exc:
             logger.warning(
-                "Worker conversion failed task_id=%s error_type=%s",
+                "Worker conversion failed task_id=%s error_code=%s error_stage=%s "
+                "error_type=%s",
                 payload.task_id,
+                exc.code,
+                exc.stage,
                 type(exc).__name__,
             )
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if exc.detail:
+                logger.warning(
+                    "Worker conversion traceback task_id=%s\n%s",
+                    payload.task_id,
+                    exc.detail,
+                )
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": str(exc),
+                    "error_code": exc.code,
+                    "error_stage": exc.stage,
+                    "http_status": exc.http_status,
+                    "retryable": exc.retryable,
+                },
+            ) from exc
     logger.info("Worker conversion completed task_id=%s", payload.task_id)
     return {"status": "completed", **result}

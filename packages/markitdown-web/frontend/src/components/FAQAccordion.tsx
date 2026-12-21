@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown } from 'lucide-react';
 
 interface FAQItem {
@@ -12,6 +13,7 @@ interface FAQAccordionProps {
 }
 
 export function FAQAccordion({ items, filter = '' }: FAQAccordionProps) {
+  const { t } = useTranslation();
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   const filtered = filter
@@ -24,7 +26,7 @@ export function FAQAccordion({ items, filter = '' }: FAQAccordionProps) {
 
   if (filtered.length === 0) {
     return (
-      <p className="text-xs text-gray-400 text-center py-4">No results found</p>
+      <p className="text-xs text-gray-400 text-center py-4">{t('help.noResults')}</p>
     );
   }
 
