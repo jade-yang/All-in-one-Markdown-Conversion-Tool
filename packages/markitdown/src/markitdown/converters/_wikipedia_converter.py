@@ -112,9 +112,7 @@ class WikipediaConverter(DocumentConverter):
         # Parse only a bounded HTML byte window.
         limits = kwargs.get("_parser_limits") or ParserLimits.from_env()
         content = read_stream_limited(file_stream, limits.max_html_bytes)
-        soup = BeautifulSoup(
-            content, "html.parser", from_encoding=stream_info.charset
-        )
+        soup = BeautifulSoup(content, "html.parser", from_encoding=stream_info.charset)
 
         main_title = self._find_title(soup)
         base_url = resolve_base_url(soup, stream_info.url)
@@ -148,10 +146,7 @@ class WikipediaConverter(DocumentConverter):
             webpage_text = convert_soup_to_markdown(
                 content_root, base_url=base_url, **kwargs
             ).strip()
-            if (
-                not webpage_text
-                and content_root is not body_tag
-            ):
+            if not webpage_text and content_root is not body_tag:
                 webpage_text = convert_soup_to_markdown(
                     body_tag, base_url=base_url, **kwargs
                 ).strip()

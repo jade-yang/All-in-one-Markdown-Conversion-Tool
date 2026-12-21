@@ -66,9 +66,7 @@ def validate_url_syntax(
 ) -> tuple[str, str, int, str]:
     """Validate URL structure without performing DNS or opening a socket."""
     if not url or len(url) > max_url_length:
-        raise SafeUrlError(
-            "URL 无效或过长", code="INVALID_URL", stage="validate"
-        )
+        raise SafeUrlError("URL 无效或过长", code="INVALID_URL", stage="validate")
     try:
         parsed = urlsplit(url)
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -77,26 +75,16 @@ def validate_url_syntax(
             "URL 格式无效", code="INVALID_URL", stage="validate", detail=str(exc)
         ) from exc
     if parsed.scheme not in ("http", "https"):
-        raise SafeUrlError(
-            "仅支持 http/https 协议", code="INVALID_URL", stage="validate"
-        )
+        raise SafeUrlError("仅支持 http/https 协议", code="INVALID_URL", stage="validate")
     if not parsed.hostname:
-        raise SafeUrlError(
-            "URL 缺少主机名", code="INVALID_URL", stage="validate"
-        )
+        raise SafeUrlError("URL 缺少主机名", code="INVALID_URL", stage="validate")
     if parsed.username is not None or parsed.password is not None:
-        raise SafeUrlError(
-            "URL 不允许包含凭据", code="INVALID_URL", stage="validate"
-        )
+        raise SafeUrlError("URL 不允许包含凭据", code="INVALID_URL", stage="validate")
     if port not in allowed_ports:
-        raise SafeUrlError(
-            "目标端口被禁止访问", code="URL_BLOCKED", stage="validate"
-        )
+        raise SafeUrlError("目标端口被禁止访问", code="URL_BLOCKED", stage="validate")
     hostname = parsed.hostname.rstrip(".")
     if not hostname:
-        raise SafeUrlError(
-            "URL 缺少主机名", code="INVALID_URL", stage="validate"
-        )
+        raise SafeUrlError("URL 缺少主机名", code="INVALID_URL", stage="validate")
     path = parsed.path or "/"
     if parsed.query:
         path += "?" + parsed.query
@@ -215,9 +203,7 @@ class SafeHttpDownloader:
 
         if literal_ip is not None:
             if _blocked_ip(str(literal_ip)):
-                raise SafeUrlError(
-                    "禁止访问内网或保留地址", code="URL_BLOCKED", stage="validate"
-                )
+                raise SafeUrlError("禁止访问内网或保留地址", code="URL_BLOCKED", stage="validate")
             family = socket.AF_INET if literal_ip.version == 4 else socket.AF_INET6
             resolved = [(family, str(literal_ip))]
         else:
@@ -251,9 +237,7 @@ class SafeHttpDownloader:
             # Reject mixed public/private answers so a rebinding DNS server
             # cannot hide a forbidden address behind a public first answer.
             if any(_blocked_ip(ip) for _family, ip in resolved):
-                raise SafeUrlError(
-                    "禁止访问内网或保留地址", code="URL_BLOCKED", stage="validate"
-                )
+                raise SafeUrlError("禁止访问内网或保留地址", code="URL_BLOCKED", stage="validate")
 
         family, ip = resolved[0]
         return DownloadTarget(
@@ -348,9 +332,7 @@ class SafeHttpDownloader:
                 out = chunk
             else:
                 try:
-                    out = decompressor.decompress(
-                        chunk, max_bytes - len(body) + 1
-                    )
+                    out = decompressor.decompress(chunk, max_bytes - len(body) + 1)
                 except zlib.error as exc:
                     raise SafeUrlError(
                         "URL 响应解压失败",
@@ -530,6 +512,4 @@ class SafeHttpDownloader:
                 continue
             assert resource is not None
             return resource
-        raise SafeUrlError(
-            "URL 重定向次数过多", code="FETCH_FAILED", stage="redirect"
-        )
+        raise SafeUrlError("URL 重定向次数过多", code="FETCH_FAILED", stage="redirect")

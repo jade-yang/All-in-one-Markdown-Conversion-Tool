@@ -84,9 +84,7 @@ def describe_error(exc: Exception) -> ErrorInfo:
     if isinstance(exc, ConversionError):
         return ErrorInfo(
             code=str(getattr(exc, "code", "CONVERT_FAILED") or "CONVERT_FAILED"),
-            message=getattr(exc, "message", None)
-            or str(exc)
-            or "转换失败，请稍后重试",
+            message=getattr(exc, "message", None) or str(exc) or "转换失败，请稍后重试",
             stage=str(getattr(exc, "stage", "convert") or "convert"),
             http_status=_int_or_none(getattr(exc, "http_status", None)),
             retryable=bool(getattr(exc, "retryable", False)),
@@ -98,13 +96,9 @@ def describe_error(exc: Exception) -> ErrorInfo:
             stage="convert",
         )
     if isinstance(exc, ArchiveLimitExceeded):
-        return ErrorInfo(
-            code="ARCHIVE_LIMIT", message="归档内容超过安全限制", stage="parse"
-        )
+        return ErrorInfo(code="ARCHIVE_LIMIT", message="归档内容超过安全限制", stage="parse")
     if isinstance(exc, UnsupportedFormatException):
-        return ErrorInfo(
-            code="UNSUPPORTED_TYPE", message="不支持的文件内容或格式", stage="detect"
-        )
+        return ErrorInfo(code="UNSUPPORTED_TYPE", message="不支持的文件内容或格式", stage="detect")
     if isinstance(exc, FileConversionException):
         return ErrorInfo(
             code="CONVERT_FAILED",

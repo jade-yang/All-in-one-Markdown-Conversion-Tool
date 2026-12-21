@@ -11,12 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.services import conversion_worker_server as worker
 
-FIXTURES = (
-    Path(__file__).resolve().parents[3]
-    / "markitdown"
-    / "tests"
-    / "test_files"
-)
+FIXTURES = Path(__file__).resolve().parents[3] / "markitdown" / "tests" / "test_files"
 
 
 def _client(tmp_path, monkeypatch):
@@ -31,7 +26,9 @@ def _client(tmp_path, monkeypatch):
     return uploads, results, TestClient(worker.app), headers
 
 
-@pytest.mark.skipif(not FIXTURES.is_dir(), reason="markitdown fixture files unavailable")
+@pytest.mark.skipif(
+    not FIXTURES.is_dir(), reason="markitdown fixture files unavailable"
+)
 @pytest.mark.parametrize(
     ("fixture_name", "expected_snippets"),
     [
@@ -107,7 +104,9 @@ def test_worker_preserves_chinese_markdown_structure(tmp_path, monkeypatch):
     assert "| 列一 | 列二 |" in markdown
 
 
-def test_worker_corrupt_document_returns_structured_convert_error(tmp_path, monkeypatch):
+def test_worker_corrupt_document_returns_structured_convert_error(
+    tmp_path, monkeypatch
+):
     import zipfile
 
     uploads, results, client, headers = _client(tmp_path, monkeypatch)
