@@ -51,7 +51,9 @@ def test_html_conversion_preserves_structure_and_resolves_links():
       </body>
     </html>
     """
-    result = HtmlConverter().convert_string(html, url="https://example.org/docs/page.html")
+    result = HtmlConverter().convert_string(
+        html, url="https://example.org/docs/page.html"
+    )
     md = result.markdown
 
     assert result.title == "Sample Article"
@@ -125,11 +127,17 @@ def test_wikipedia_converter_requires_wikipedia_html():
     assert converter.accepts(io.BytesIO(b""), info)
     assert not converter.accepts(
         io.BytesIO(b""),
-        StreamInfo(extension=".html", mimetype="text/html", url="https://example.com/a"),
+        StreamInfo(
+            extension=".html", mimetype="text/html", url="https://example.com/a"
+        ),
     )
     assert not converter.accepts(
         io.BytesIO(b""),
-        StreamInfo(extension=".pdf", mimetype="application/pdf", url="https://en.wikipedia.org/wiki/A"),
+        StreamInfo(
+            extension=".pdf",
+            mimetype="application/pdf",
+            url="https://en.wikipedia.org/wiki/A",
+        ),
     )
 
 

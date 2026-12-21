@@ -34,7 +34,7 @@ def test_worker_html_conversion_uses_stream_info_and_returns_title(
         "<html><head><title>示例页面 - Site</title></head><body>"
         "<nav>导航栏噪声</nav>"
         "<main><article><h1>示例页面</h1>"
-        "<p>这是正文内容，包含<a href=\"guide.html\">相对链接</a>。</p>"
+        '<p>这是正文内容，包含<a href="guide.html">相对链接</a>。</p>'
         "<ul><li>条目一</li></ul><table><tr><th>列</th></tr><tr><td>值</td></tr></table>"
         "</article></main><footer>页脚噪声</footer></body></html>"
     )
@@ -194,9 +194,7 @@ def test_url_conversion_passes_stream_info_and_persists_metadata(tmp_path):
     )
     with (
         patch.object(service_module, "UPLOAD_DIR", uploads),
-        patch.object(
-            service_module, "download_url", return_value=resource
-        ) as download,
+        patch.object(service_module, "download_url", return_value=resource) as download,
         patch.object(service_module, "save_task") as save,
         patch.object(service_module, "update_task_result") as update,
         patch.object(service_module.ws_manager, "send", new_callable=AsyncMock),
@@ -285,7 +283,11 @@ def test_url_failure_is_persisted_with_structured_fields_and_logged(tmp_path, ca
 
 def test_describe_error_maps_codes_and_hides_internal_messages():
     empty = describe_error(EmptyContentError())
-    assert (empty.code, empty.stage, empty.retryable) == ("EMPTY_CONTENT", "parse", False)
+    assert (empty.code, empty.stage, empty.retryable) == (
+        "EMPTY_CONTENT",
+        "parse",
+        False,
+    )
     timeout = describe_error(TimeoutError("internal timeout details"))
     assert timeout.code == "CONVERSION_TIMEOUT"
     assert timeout.stage == "worker" and timeout.retryable is True
@@ -434,5 +436,11 @@ def test_database_migrates_legacy_table_without_reliability_columns(tmp_path):
         conn = sqlite3.connect(db_path)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(conversions)")}
         conn.close()
-    for column in ("error_code", "error_stage", "http_status", "duration_ms", "page_title"):
+    for column in (
+        "error_code",
+        "error_stage",
+        "http_status",
+        "duration_ms",
+        "page_title",
+    ):
         assert column in columns

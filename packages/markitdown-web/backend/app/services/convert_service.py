@@ -146,9 +146,7 @@ class ConversionWorkerClient:
             if isinstance(detail, dict):
                 http_status = detail.get("http_status")
                 try:
-                    http_status = (
-                        int(http_status) if http_status is not None else None
-                    )
+                    http_status = int(http_status) if http_status is not None else None
                 except (TypeError, ValueError):
                     http_status = None
                 raise ConversionError(
@@ -158,9 +156,7 @@ class ConversionWorkerClient:
                     http_status=http_status,
                     retryable=bool(detail.get("retryable")),
                 )
-            raise FileConversionException(
-                "文件转换失败，请检查文件是否损坏或格式是否受支持"
-            )
+            raise FileConversionException("文件转换失败，请检查文件是否损坏或格式是否受支持")
         if response.status_code != 200:
             raise RuntimeError("Conversion worker request failed")
         payload = response.json()
@@ -335,9 +331,7 @@ class ConvertService:
             download_path = UPLOAD_DIR / f"{task_id}.url{_download_suffix(resource)}"
             await asyncio.to_thread(_write_download, download_path, resource.content)
             final_url = getattr(resource, "final_url", None) or url
-            mimetype, charset = _parse_content_type(
-                getattr(resource, "headers", None)
-            )
+            mimetype, charset = _parse_content_type(getattr(resource, "headers", None))
             preview, markdown_length = await self._run_worker(
                 task_id,
                 file_path=download_path,

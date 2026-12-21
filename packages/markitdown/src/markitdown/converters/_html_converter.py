@@ -137,7 +137,10 @@ def strip_noise(soup: BeautifulSoup) -> None:
         if element.name == "header":
             # Page-level headers usually hold logos/search/navigation. Keep
             # headers that belong to an article/main block.
-            if element.find_parent(["article", "main"]) is None and element.find("h1") is None:
+            if (
+                element.find_parent(["article", "main"]) is None
+                and element.find("h1") is None
+            ):
                 element.decompose()
 
 
@@ -230,9 +233,7 @@ class HtmlConverter(DocumentConverter):
         content = read_stream_limited(file_stream, limits.max_html_bytes)
         # Let BeautifulSoup detect <meta charset>/BOM when no header charset was
         # supplied; passing None keeps its encoding sniffing enabled.
-        soup = BeautifulSoup(
-            content, "html.parser", from_encoding=stream_info.charset
-        )
+        soup = BeautifulSoup(content, "html.parser", from_encoding=stream_info.charset)
 
         title = extract_title(soup)
         base_url = resolve_base_url(soup, stream_info.url)
@@ -251,7 +252,11 @@ class HtmlConverter(DocumentConverter):
         webpage_text = convert_soup_to_markdown(
             content_root, base_url=base_url, strict=strict, **kwargs
         )
-        if not webpage_text.strip() and body_elm is not None and content_root is not body_elm:
+        if (
+            not webpage_text.strip()
+            and body_elm is not None
+            and content_root is not body_elm
+        ):
             # The heuristic container was empty (e.g. an empty <main> shell);
             # fall back to the cleaned body rather than returning nothing.
             webpage_text = convert_soup_to_markdown(
