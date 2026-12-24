@@ -111,8 +111,10 @@ AUTH_MAX_TRACKED_KEYS = _positive_int_env("AUTH_MAX_TRACKED_KEYS", 10000)
 
 # Per-tenant submission rate limit for /convert/file and /convert/url. This
 # counts every attempt (including invalid/failed submissions) independently
-# from the 30/5h and 90/day successful-conversion quota.
-CONVERT_SUBMIT_PER_MINUTE = _positive_int_env("CONVERT_SUBMIT_PER_MINUTE", 10)
+# from the 30/5h and 90/day successful-conversion quota. Keep the per-minute
+# default above the frontend's 20-file batch cap: a full batch is uploaded
+# serially and must not hit the limiter before the user's last file.
+CONVERT_SUBMIT_PER_MINUTE = _positive_int_env("CONVERT_SUBMIT_PER_MINUTE", 30)
 CONVERT_SUBMIT_PER_HOUR = _positive_int_env("CONVERT_SUBMIT_PER_HOUR", 120)
 CONVERT_SUBMIT_MAX_TRACKED_TENANTS = _positive_int_env(
     "CONVERT_SUBMIT_MAX_TRACKED_TENANTS", 10000

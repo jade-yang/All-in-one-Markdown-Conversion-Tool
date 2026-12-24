@@ -202,7 +202,7 @@ def test_compose_configs_publish_outer_port_on_loopback_only():
         content = (root / relative_path).read_text(encoding="utf-8")
         assert binding in content
         assert "RATE_LOG_" not in content
-        assert "CONVERT_SUBMIT_PER_MINUTE" in content
+        assert "CONVERT_SUBMIT_PER_MINUTE=${CONVERT_SUBMIT_PER_MINUTE:-30}" in content
         assert "CONVERT_SUBMIT_PER_HOUR" in content
     package_compose = (
         root / "packages/markitdown-web/docker-compose.yml"

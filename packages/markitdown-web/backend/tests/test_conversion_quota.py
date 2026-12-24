@@ -661,3 +661,35 @@ def test_status_db_call_is_offloaded_from_event_loop():
     assert status_code == 404
     assert ticks == 5  # event loop kept scheduling while SQLite was busy
     assert worker_threads and worker_threads[0] != main_thread
+
+
+def test_full_frontend_batch_of_20_files_is_not_submission_limited(quota_app):
+    """A full 20-file batch uploaded serially must never hit the limiter."""
+    client = TestClient(quota_app)
+    payload = _register(client, "alice@example.com")
+    headers = _auth_headers(payload)
+    # No patch of the limiter here: exercise the shipped defaults.
+    assert submission_limiter.CONVERT_SUBMIT_PER_MINUTE >= 20
+    assert submission_limiter.CONVERT_SUBMIT_PER_HOUR >= 20
+    with patch.object(convert, "validate_upload_content", return_value=None):
+        for index in range(20):
+            response = client.post(
+                "/api/v1/convert/file",
+                files={"file": (f"note-{index}.txt", b"hello", "text/plain")},
+                headers=headers,
+            )
+            assert response.status_code == 202, response.text
+    limits = client.get("/api/v1/convert/limits", headers=headers).json()
+    assert limits["used_5h"] == 20
+
+
+def test_submission_limit_defaults_cover_the_frontend_batch_cap():
+    from pathlib import Path
+
+    frontend = (
+        Path(__file__).resolve().parents[2] / "frontend/src/components/FileDropZone.tsx"
+    )
+    source = frontend.read_text(encoding="utf-8")
+    assert "const MAX_BATCH_FILES = 20;" in source
+    assert submission_limiter.CONVERT_SUBMIT_PER_MINUTE >= 20
+    assert submission_limiter.CONVERT_SUBMIT_PER_HOUR >= 20
