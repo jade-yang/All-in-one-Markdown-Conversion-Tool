@@ -190,3 +190,58 @@ def test_frontend_lockfile_uses_only_the_official_npm_registry():
     assert "registry=https://registry.npmjs.org/" in (frontend / ".npmrc").read_text(
         encoding="utf-8"
     )
+
+
+def test_compose_configs_publish_outer_port_on_loopback_only():
+    root = Path(__file__).resolve().parents[4]
+    compose_files = {
+        "docker-compose.yml": "127.0.0.1:${PORT:-9090}:80",
+        "packages/markitdown-web/docker-compose.yml": "127.0.0.1:${PORT:-8080}:80",
+    }
+    for relative_path, binding in compose_files.items():
+        content = (root / relative_path).read_text(encoding="utf-8")
+        assert binding in content
+        assert "RATE_LOG_" not in content
+        assert "CONVERT_SUBMIT_PER_MINUTE" in content
+        assert "CONVERT_SUBMIT_PER_HOUR" in content
+    package_compose = (
+        root / "packages/markitdown-web/docker-compose.yml"
+    ).read_text(encoding="utf-8")
+    assert "- \"8080:80\"" not in package_compose
+    assert "- 8080:80" not in package_compose
+
+
+def test_deprecated_rate_log_settings_are_removed_and_docs_are_synced():
+    root = Path(__file__).resolve().parents[4]
+    package = root / "packages/markitdown-web"
+    for relative_path in (
+        "backend/app/config.py",
+        ".env.example",
+        "README.md",
+        "README-Docker.md",
+    ):
+        content = (package / relative_path).read_text(encoding="utf-8")
+        assert "RATE_LOG_" not in content, relative_path
+
+    docker_readme = (package / "README-Docker.md").read_text(encoding="utf-8")
+    assert "$proxy_add_x_forwarded_for" not in docker_readme
+    assert "内层 nginx" in docker_readme and "不可公网直连" in docker_readme
+    assert "127.0.0.1:${PORT:-8080}" in docker_readme
+    assert "CONVERT_SUBMIT_PER_MINUTE" in docker_readme
+    assert "CONVERT_SUBMIT_PER_HOUR" in docker_readme
+    assert "AUTH_HASH_MAX_CONCURRENCY" in docker_readme
+    assert "TRUSTED_PROXIES" in docker_readme
+    assert "real_ip_header CF-Connecting-IP" in docker_readme
+    assert "set_real_ip_from" in docker_readme
+
+    readme = (package / "README.md").read_text(encoding="utf-8")
+    assert "127.0.0.1:${PORT:-8080}" in readme
+
+    env_example = (package / ".env.example").read_text(encoding="utf-8")
+    for key in (
+        "CONVERT_SUBMIT_PER_MINUTE",
+        "CONVERT_SUBMIT_PER_HOUR",
+        "CONVERT_SUBMIT_MAX_TRACKED_TENANTS",
+    ):
+        assert key in env_example
+        assert hasattr(__import__("app.config", fromlist=[key]), key)
