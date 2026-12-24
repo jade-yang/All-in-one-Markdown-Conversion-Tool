@@ -109,6 +109,15 @@ AUTH_LOGIN_IP_LIMIT = _positive_int_env("AUTH_LOGIN_IP_LIMIT", 30)
 AUTH_REGISTER_IP_LIMIT = _positive_int_env("AUTH_REGISTER_IP_LIMIT", 10)
 AUTH_MAX_TRACKED_KEYS = _positive_int_env("AUTH_MAX_TRACKED_KEYS", 10000)
 
+# Per-tenant submission rate limit for /convert/file and /convert/url. This
+# counts every attempt (including invalid/failed submissions) independently
+# from the 30/5h and 90/day successful-conversion quota.
+CONVERT_SUBMIT_PER_MINUTE = _positive_int_env("CONVERT_SUBMIT_PER_MINUTE", 10)
+CONVERT_SUBMIT_PER_HOUR = _positive_int_env("CONVERT_SUBMIT_PER_HOUR", 120)
+CONVERT_SUBMIT_MAX_TRACKED_TENANTS = _positive_int_env(
+    "CONVERT_SUBMIT_MAX_TRACKED_TENANTS", 10000
+)
+
 # Same-origin deployments need no CORS allowlist. Cross-origin clients must be
 # opted in explicitly with exact origins; wildcards and credentials in URLs are
 # rejected at startup.
@@ -131,8 +140,6 @@ RESULT_TTL_HOURS = _positive_int_env("RESULT_TTL_HOURS", 24)
 UPLOAD_TTL_HOURS = _positive_int_env("UPLOAD_TTL_HOURS", 1)
 STALE_TASK_HOURS = _positive_int_env("STALE_TASK_HOURS", 6)
 CLEANUP_INTERVAL_SECONDS = _positive_int_env("CLEANUP_INTERVAL_SECONDS", 3600)
-RATE_LOG_RETENTION_DAYS = _positive_int_env("RATE_LOG_RETENTION_DAYS", 7)
-RATE_LOG_MAX_ROWS = _positive_int_env("RATE_LOG_MAX_ROWS", 100000)
 
 ALLOWED_EXTENSIONS = {
     ".pdf",

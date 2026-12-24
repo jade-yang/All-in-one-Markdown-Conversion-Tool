@@ -13,7 +13,7 @@ from app.api.dashboard import router as dashboard_router
 from app.api.history import router as history_router
 from app.db import database as db
 from app.security import AuthMiddleware
-from app.services import rate_limiter, upload_validation
+from app.services import rate_limiter, submission_limiter, upload_validation
 
 UTC = dt.UTC
 NOW = dt.datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
@@ -420,3 +420,244 @@ def test_same_tenant_members_share_quota_and_tenant_header_selects_bucket(quota_
     assert tenant_b_limits["used_today"] == 0
     assert tenant_b_limits["used_5h"] == 0
     assert user_a != user_b
+
+
+def test_quota_429_includes_retry_after_for_five_hour_and_daily(quota_app):
+    client = TestClient(quota_app)
+    payload = _register(client, "alice@example.com")
+    tenant_id = payload["active_tenant"]["id"]
+    headers = _auth_headers(payload)
+    for index in range(30):
+        _insert_conversion(
+            f"retry-5h-{index}",
+            tenant_id,
+            created_at=NOW - dt.timedelta(minutes=2),
+        )
+    with patch.object(rate_limiter, "_now", return_value=NOW):
+        response = client.post(
+            "/api/v1/convert/url",
+            json={"url": "https://example.com/"},
+            headers=headers,
+        )
+    assert response.status_code == 429
+    # Oldest row 11:58 + 5h = 16:58; NOW is 12:00 -> 4h58m = 17880s.
+    assert response.headers["Retry-After"] == "17880"
+    assert "2026-12-24T16:58:00Z" in response.json()["detail"]
+
+    daily_client = TestClient(quota_app)
+    daily_payload = _register(daily_client, "bob@example.com")
+    daily_tenant = daily_payload["active_tenant"]["id"]
+    daily_headers = _auth_headers(daily_payload)
+    daily_now = dt.datetime(2026, 12, 24, 20, 0, 0, tzinfo=UTC)
+    for index in range(90):
+        _insert_conversion(
+            f"retry-daily-{index}",
+            daily_tenant,
+            created_at=daily_now - dt.timedelta(hours=10),
+        )
+    with patch.object(rate_limiter, "_now", return_value=daily_now):
+        daily = daily_client.post(
+            "/api/v1/convert/url",
+            json={"url": "https://example.com/"},
+            headers=daily_headers,
+        )
+    assert daily.status_code == 429
+    assert daily.headers["Retry-After"] == "14400"
+    assert "2026-12-25T00:00:00Z" in daily.json()["detail"]
+
+
+def test_submission_limit_counts_invalid_attempts_and_isolates_tenants(quota_app):
+    client = TestClient(quota_app)
+    alice = _register(client, "alice@example.com")
+    alice_headers = _auth_headers(alice)
+    other = TestClient(quota_app)
+    bob = _register(other, "bob@example.com")
+    bob_headers = _auth_headers(bob)
+    with patch.object(submission_limiter, "CONVERT_SUBMIT_PER_MINUTE", 2), patch.object(
+        submission_limiter, "CONVERT_SUBMIT_PER_HOUR", 100
+    ):
+        invalid_url = client.post(
+            "/api/v1/convert/url", json={"url": "notaurl"}, headers=alice_headers
+        )
+        assert invalid_url.status_code == 400
+        invalid_file = client.post(
+            "/api/v1/convert/file",
+            files={"file": ("bad.exe", b"nope", "application/octet-stream")},
+            headers=alice_headers,
+        )
+        assert invalid_file.status_code == 400
+
+        blocked = client.post(
+            "/api/v1/convert/url",
+            json={"url": "https://example.com/"},
+            headers=alice_headers,
+        )
+        assert blocked.status_code == 429
+        assert blocked.json()["detail"] == "提交过于频繁，请稍后再试"
+        retry_after = int(blocked.headers["Retry-After"])
+        assert 1 <= retry_after <= 60
+        # Rejected attempts do not reserve conversion quota.
+        limits = client.get("/api/v1/convert/limits", headers=alice_headers).json()
+        assert limits["used_5h"] == 0
+
+        # Another tenant has an independent submission bucket.
+        bob_ok = other.post(
+            "/api/v1/convert/url",
+            json={"url": "https://example.com/"},
+            headers=bob_headers,
+        )
+        assert bob_ok.status_code == 202
+
+
+def test_submission_limit_counts_successful_attempts_without_false_positives(quota_app):
+    client = TestClient(quota_app)
+    payload = _register(client, "alice@example.com")
+    headers = _auth_headers(payload)
+    with patch.object(submission_limiter, "CONVERT_SUBMIT_PER_MINUTE", 2), patch.object(
+        submission_limiter, "CONVERT_SUBMIT_PER_HOUR", 100
+    ):
+        for _ in range(2):
+            accepted = client.post(
+                "/api/v1/convert/url",
+                json={"url": "https://example.com/"},
+                headers=headers,
+            )
+            assert accepted.status_code == 202, accepted.text
+        blocked = client.post(
+            "/api/v1/convert/url",
+            json={"url": "https://example.com/"},
+            headers=headers,
+        )
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) >= 1
+        limits = client.get("/api/v1/convert/limits", headers=headers).json()
+        assert limits["used_5h"] == 2
+
+
+def test_submission_limiter_minute_and_hour_windows_and_bounded_lru():
+    with patch.object(submission_limiter, "CONVERT_SUBMIT_PER_MINUTE", 2), patch.object(
+        submission_limiter, "CONVERT_SUBMIT_PER_HOUR", 100
+    ):
+        submission_limiter.consume_submission("tenant-1", now=100.0)
+        submission_limiter.consume_submission("tenant-1", now=101.0)
+        with pytest.raises(submission_limiter.SubmissionRateLimited) as exc:
+            submission_limiter.consume_submission("tenant-1", now=102.0)
+        assert exc.value.retry_after == 58
+        # Once the oldest minute entry expires, the tenant is admitted again.
+        submission_limiter.consume_submission("tenant-1", now=160.0)
+
+    submission_limiter.reset_submission_limits()
+    with patch.object(submission_limiter, "CONVERT_SUBMIT_PER_MINUTE", 1000), patch.object(
+        submission_limiter, "CONVERT_SUBMIT_PER_HOUR", 2
+    ):
+        submission_limiter.consume_submission("tenant-2", now=200.0)
+        submission_limiter.consume_submission("tenant-2", now=201.0)
+        with pytest.raises(submission_limiter.SubmissionRateLimited) as exc:
+            submission_limiter.consume_submission("tenant-2", now=202.0)
+        assert exc.value.retry_after == 3598
+        submission_limiter.consume_submission("tenant-2", now=3800.0)
+
+    submission_limiter.reset_submission_limits()
+    with patch.object(submission_limiter, "CONVERT_SUBMIT_MAX_TRACKED_TENANTS", 2):
+        submission_limiter.consume_submission("tenant-a", now=1.0)
+        submission_limiter.consume_submission("tenant-b", now=2.0)
+        submission_limiter.consume_submission("tenant-c", now=3.0)
+        assert len(submission_limiter._attempts) == 2
+
+
+def test_file_cleanup_on_reserve_exception_and_quota_rejection(quota_app):
+    from app.services.rate_limiter import QuotaReservation
+
+    client = TestClient(quota_app, raise_server_exceptions=False)
+    payload = _register(client, "alice@example.com")
+    headers = _auth_headers(payload)
+    with patch.object(convert, "validate_upload_content", return_value=None):
+        with patch.object(
+            convert, "reserve_conversion", side_effect=RuntimeError("db locked")
+        ):
+            failed = client.post(
+                "/api/v1/convert/file",
+                files={"file": ("note.txt", b"hello", "text/plain")},
+                headers=headers,
+            )
+        assert failed.status_code == 500
+        assert list(convert.UPLOAD_DIR.iterdir()) == []
+
+        with patch.object(
+            convert,
+            "reserve_conversion",
+            return_value=QuotaReservation(False, "已超过当前账号 5 小时转换上限", 42),
+        ):
+            limited = client.post(
+                "/api/v1/convert/file",
+                files={"file": ("note.txt", b"hello", "text/plain")},
+                headers=headers,
+            )
+        assert limited.status_code == 429
+        assert limited.headers["Retry-After"] == "42"
+        assert list(convert.UPLOAD_DIR.iterdir()) == []
+
+
+def test_status_db_call_is_offloaded_from_event_loop():
+    import asyncio
+    import threading
+    import time
+
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from app.security import AuthContext
+
+    principal = AuthContext(
+        session_id="session",
+        user_id="user-1",
+        email="user@example.com",
+        display_name="User",
+        tenant_id="tenant-1",
+        tenant_name="Workspace",
+        role="owner",
+    )
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/convert/missing",
+            "raw_path": b"/api/v1/convert/missing",
+            "query_string": b"",
+            "headers": [],
+            "client": ("127.0.0.1", 1234),
+            "server": ("testserver", 80),
+            "scheme": "http",
+            "state": {"auth": principal},
+        }
+    )
+    main_thread = threading.get_ident()
+    worker_threads = []
+
+    def slow_lookup(*args, **kwargs):
+        worker_threads.append(threading.get_ident())
+        time.sleep(0.15)
+        return None
+
+    async def scenario():
+        ticks = 0
+
+        async def ticker():
+            nonlocal ticks
+            for _ in range(5):
+                await asyncio.sleep(0.02)
+                ticks += 1
+
+        tick_task = asyncio.create_task(ticker())
+        with patch.object(convert, "get_task_status", side_effect=slow_lookup):
+            with pytest.raises(HTTPException) as exc:
+                await convert.get_conversion_status(
+                    request, "missing", principal=principal
+                )
+        await tick_task
+        return exc.value.status_code, ticks
+
+    status_code, ticks = asyncio.run(scenario())
+    assert status_code == 404
+    assert ticks == 5  # event loop kept scheduling while SQLite was busy
+    assert worker_threads and worker_threads[0] != main_thread

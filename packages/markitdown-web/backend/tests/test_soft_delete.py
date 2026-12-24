@@ -155,6 +155,54 @@ def test_deleting_history_does_not_reset_quota_and_still_returns_429(soft_delete
     )
 
 
+def test_deleting_processing_task_keeps_it_counted_until_failed(soft_delete_app):
+    app, _ = soft_delete_app
+    client = TestClient(app)
+    payload = _register(client, "alice@example.com")
+    headers = _auth_headers(payload)
+    with patch.object(rate_limiter, "FIVE_HOUR_LIMIT", 1), patch.object(
+        rate_limiter, "DAILY_LIMIT", 100
+    ), patch.object(rate_limiter, "_now", return_value=NOW):
+        first = client.post(
+            "/api/v1/convert/url",
+            json={"url": "https://example.com/"},
+            headers=headers,
+        )
+        assert first.status_code == 202
+        task_id = first.json()["task_id"]
+        deleted = client.delete(f"/api/v1/history/{task_id}", headers=headers)
+        assert deleted.status_code == 200
+        assert _row(task_id)["deleted_at"] is not None
+
+        # Soft-deleting a processing row does not free its quota slot.
+        limits = client.get("/api/v1/convert/limits", headers=headers).json()
+        assert limits["used_5h"] == 1
+        blocked = client.post(
+            "/api/v1/convert/url",
+            json={"url": "https://example.com/"},
+            headers=headers,
+        )
+        assert blocked.status_code == 429
+
+        # Only once the task actually fails does it stop occupying quota.
+        conn = db.get_db()
+        conn.execute(
+            "UPDATE conversions SET status='failed' WHERE task_id=?", (task_id,)
+        )
+        conn.commit()
+        conn.close()
+        assert (
+            client.get("/api/v1/convert/limits", headers=headers).json()["used_5h"]
+            == 0
+        )
+        retry = client.post(
+            "/api/v1/convert/url",
+            json={"url": "https://example.com/"},
+            headers=headers,
+        )
+        assert retry.status_code == 202
+
+
 def test_soft_deleted_task_is_hidden_from_reads_and_get_download_404(soft_delete_app):
     app, results = soft_delete_app
     client = TestClient(app)

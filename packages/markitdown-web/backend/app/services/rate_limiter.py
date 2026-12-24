@@ -10,6 +10,7 @@ serialized and cannot both slip past the limit.
 from __future__ import annotations
 
 import datetime as _dt
+import math
 
 from ..db import database as db
 
@@ -17,6 +18,15 @@ BATCH_LIMIT = 3
 FIVE_HOUR_LIMIT = 30
 DAILY_LIMIT = 90
 FIVE_HOUR_WINDOW = _dt.timedelta(hours=5)
+
+
+class QuotaReservation(tuple):
+    """Two-tuple ``(allowed, reason)`` carrying the optional Retry-After."""
+
+    def __new__(cls, allowed: bool, reason: str, retry_after: int | None = None):
+        instance = super().__new__(cls, (allowed, reason))
+        instance.retry_after = retry_after
+        return instance
 
 
 def _now() -> _dt.datetime:
@@ -56,19 +66,31 @@ def _five_hour_exceeded_message(usage: dict) -> str:
     )
 
 
-def _violation(usage: dict) -> str | None:
+def _violation_with_reset(usage: dict) -> tuple[str | None, _dt.datetime | None]:
+    """Return the 429 detail and the reset time it refers to."""
     daily_exceeded = usage["used_today"] + 1 > DAILY_LIMIT
     five_exceeded = usage["used_5h"] + 1 > FIVE_HOUR_LIMIT
     if not daily_exceeded and not five_exceeded:
-        return None
+        return None, None
+    daily_reset, five_reset = _reset_times(usage)
     if daily_exceeded and five_exceeded:
-        daily_reset, five_reset = _reset_times(usage)
+        # Both windows must clear before the next request can succeed.
         if five_reset > daily_reset:
-            return _five_hour_exceeded_message(usage)
-        return _daily_exceeded_message(usage)
+            return _five_hour_exceeded_message(usage), five_reset
+        return _daily_exceeded_message(usage), daily_reset
     if daily_exceeded:
-        return _daily_exceeded_message(usage)
-    return _five_hour_exceeded_message(usage)
+        return _daily_exceeded_message(usage), daily_reset
+    return _five_hour_exceeded_message(usage), five_reset
+
+
+def _violation(usage: dict) -> str | None:
+    return _violation_with_reset(usage)[0]
+
+
+def _retry_after_seconds(reset_at: _dt.datetime | None, now: _dt.datetime) -> int:
+    if reset_at is None:
+        return 1
+    return max(1, int(math.ceil((reset_at - now).total_seconds())))
 
 
 def reserve_conversion(
@@ -94,10 +116,12 @@ def reserve_conversion(
         conn.execute("BEGIN IMMEDIATE")
         current = now or _now()
         usage = db.compute_quota_usage(conn, tenant_id, current)
-        reason = _violation(usage)
+        reason, reset_at = _violation_with_reset(usage)
         if reason:
             conn.rollback()
-            return False, reason
+            return QuotaReservation(
+                False, reason, _retry_after_seconds(reset_at, current)
+            )
         conn.execute(
             "INSERT INTO conversions "
             "(task_id, tenant_id, created_by, client_ip, status, filename, "
@@ -116,7 +140,7 @@ def reserve_conversion(
             ),
         )
         conn.commit()
-        return True, ""
+        return QuotaReservation(True, "", None)
     except Exception:
         conn.rollback()
         raise

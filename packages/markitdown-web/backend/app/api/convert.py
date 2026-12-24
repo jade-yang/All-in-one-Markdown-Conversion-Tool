@@ -32,6 +32,10 @@ from ..models.schemas import ConvertUrlRequest, TaskResponse, TaskStatusResponse
 from ..db.database import get_task_status
 from ..services.convert_service import convert_service
 from ..services.rate_limiter import get_tenant_limits, reserve_conversion
+from ..services.submission_limiter import (
+    SubmissionRateLimited,
+    consume_submission,
+)
 from ..services.upload_validation import UploadValidationError, validate_upload_content
 from ..security import AuthContext, get_client_ip, require_permission
 
@@ -40,6 +44,28 @@ router = APIRouter()
 
 class UploadTooLargeError(ValueError):
     pass
+
+
+def _consume_submit_attempt(tenant_id: str) -> None:
+    try:
+        consume_submission(tenant_id)
+    except SubmissionRateLimited as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=exc.message,
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+
+
+def _quota_limited(reason: str, reservation) -> HTTPException:
+    retry_after = getattr(reservation, "retry_after", None)
+    if not isinstance(retry_after, int) or retry_after < 1:
+        retry_after = 1
+    return HTTPException(
+        status_code=429,
+        detail=reason,
+        headers={"Retry-After": str(retry_after)},
+    )
 
 
 def _validate_url(url: str) -> str:
@@ -122,6 +148,7 @@ async def convert_file_endpoint(
 ):
     ip = get_client_ip(request)
     tenant_id = principal.tenant_id
+    _consume_submit_attempt(tenant_id)
     filename = file.filename or "upload"
     ext = Path(filename).suffix.lower()
 
@@ -158,18 +185,24 @@ async def convert_file_endpoint(
 
     # Reserve only after the upload passed format/size/content validation so
     # rejected files never consume tenant quota.
-    allowed, reason = reserve_conversion(
-        tenant_id,
-        task_id=task_id,
-        created_by=principal.user_id,
-        client_ip=ip,
-        filename=filename,
-        file_size=file_size,
-        detected_format=ext,
-    )
+    try:
+        reservation = await asyncio.to_thread(
+            reserve_conversion,
+            tenant_id,
+            task_id=task_id,
+            created_by=principal.user_id,
+            client_ip=ip,
+            filename=filename,
+            file_size=file_size,
+            detected_format=ext,
+        )
+    except BaseException:
+        file_path.unlink(missing_ok=True)
+        raise
+    allowed, reason = reservation
     if not allowed:
         file_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=429, detail=reason)
+        raise _quota_limited(reason, reservation)
 
     background_tasks.add_task(
         convert_service.convert_file,
@@ -200,19 +233,22 @@ async def convert_url_endpoint(
 ):
     ip = get_client_ip(request)
     tenant_id = principal.tenant_id
+    _consume_submit_attempt(tenant_id)
 
     # Validate syntax before consuming quota so invalid URLs are free.
     safe_url = await asyncio.to_thread(_validate_url, req.url)
     task_id = str(uuid.uuid4())
-    allowed, reason = reserve_conversion(
+    reservation = await asyncio.to_thread(
+        reserve_conversion,
         tenant_id,
         task_id=task_id,
         created_by=principal.user_id,
         client_ip=ip,
         source_url=safe_url,
     )
+    allowed, reason = reservation
     if not allowed:
-        raise HTTPException(status_code=429, detail=reason)
+        raise _quota_limited(reason, reservation)
 
     background_tasks.add_task(
         convert_service.convert_url,
@@ -234,7 +270,7 @@ async def convert_url_endpoint(
 async def get_limits(
     principal: AuthContext = Depends(require_permission("conversion:read")),
 ):
-    return get_tenant_limits(principal.tenant_id)
+    return await asyncio.to_thread(get_tenant_limits, principal.tenant_id)
 
 
 @router.get("/{task_id}", response_model=TaskStatusResponse)
@@ -243,7 +279,9 @@ async def get_conversion_status(
     task_id: str,
     principal: AuthContext = Depends(require_permission("conversion:read")),
 ):
-    task = get_task_status(task_id, tenant_id=principal.tenant_id)
+    task = await asyncio.to_thread(
+        get_task_status, task_id, tenant_id=principal.tenant_id
+    )
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
 
@@ -277,7 +315,9 @@ async def download_result(
     task_id: str,
     principal: AuthContext = Depends(require_permission("conversion:read")),
 ):
-    task = get_task_status(task_id, tenant_id=principal.tenant_id)
+    task = await asyncio.to_thread(
+        get_task_status, task_id, tenant_id=principal.tenant_id
+    )
     if not task or task["status"] != "completed":
         raise HTTPException(status_code=404, detail="结果不可用")
 

@@ -2,6 +2,8 @@
 History API routes (owner-isolated)
 """
 
+import asyncio
+
 from fastapi import APIRouter, Query, HTTPException, Request, Depends
 
 from ..db.database import get_history, delete_task
@@ -20,8 +22,12 @@ async def list_history(
     format: str = Query(None),
     principal: AuthContext = Depends(require_permission("conversion:read")),
 ):
-    items, total = get_history(
-        tenant_id=principal.tenant_id, page=page, limit=limit, fmt=format
+    items, total = await asyncio.to_thread(
+        get_history,
+        tenant_id=principal.tenant_id,
+        page=page,
+        limit=limit,
+        fmt=format,
     )
     return HistoryResponse(
         items=[HistoryItem(**item) for item in items],
@@ -37,7 +43,9 @@ async def remove_history(
     task_id: str,
     principal: AuthContext = Depends(require_permission("conversion:delete")),
 ):
-    if not delete_task(task_id, tenant_id=principal.tenant_id):
+    if not await asyncio.to_thread(
+        delete_task, task_id, tenant_id=principal.tenant_id
+    ):
         raise HTTPException(status_code=404, detail="任务不存在")
-    delete_task_artifacts(task_id)
+    await asyncio.to_thread(delete_task_artifacts, task_id)
     return {"ok": True}
