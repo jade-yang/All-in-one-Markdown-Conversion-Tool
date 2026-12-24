@@ -152,6 +152,26 @@ def test_hsts_is_conditional_and_duplicated_for_static_assets():
         )
 
 
+def test_proxy_configs_pass_through_client_ip_instead_of_appending_gateway():
+    root = Path(__file__).resolve().parents[4]
+    for relative_path in (
+        "packages/markitdown-web/nginx/nginx.conf",
+        "packages/markitdown-web/frontend/nginx.conf",
+    ):
+        content = (root / relative_path).read_text(encoding="utf-8")
+        assert "$proxy_add_x_forwarded_for" not in content
+        assert "map $http_x_real_ip $client_real_ip" in content
+        assert "map $http_x_forwarded_for $client_forwarded_for" in content
+        assert content.count("proxy_set_header X-Real-IP $client_real_ip;") == 3
+        assert (
+            content.count("proxy_set_header X-Forwarded-For $client_forwarded_for;")
+            == 3
+        )
+        assert (
+            content.count("proxy_set_header X-Forwarded-Proto $forwarded_proto;") == 3
+        )
+
+
 def test_frontend_lockfile_uses_only_the_official_npm_registry():
     import json
     from urllib.parse import urlsplit

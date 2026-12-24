@@ -1,13 +1,18 @@
 import asyncio
-from unittest.mock import AsyncMock
+import ipaddress
+from unittest.mock import AsyncMock, patch
 
+from fastapi import WebSocketDisconnect
 from starlette.requests import Request
 
+from app import security
 from app.main import websocket_endpoint
 from app.security import (
     OWNER_COOKIE_NAME,
+    AuthContext,
     OwnerSessionMiddleware,
     get_client_ip,
+    get_scope_client_ip,
     owner_id_from_token,
 )
 
@@ -44,6 +49,94 @@ def test_trusted_proxy_uses_rightmost_untrusted_hop():
 def test_trusted_proxy_uses_real_ip_when_forwarded_chain_absent():
     request = _request(peer="127.0.0.1", headers=[(b"x-real-ip", b"198.51.100.8")])
     assert get_client_ip(request) == "198.51.100.8"
+
+
+def _set_trusted(monkeypatch, *cidrs):
+    monkeypatch.setattr(
+        security,
+        "TRUSTED_PROXY_NETWORKS",
+        [ipaddress.ip_network(cidr) for cidr in cidrs],
+    )
+
+
+def test_multi_layer_proxy_chain_skips_trusted_hops(monkeypatch):
+    _set_trusted(monkeypatch, "10.89.0.10/32", "10.89.0.1/32")
+    request = _request(
+        peer="10.89.0.10",
+        headers=[(b"x-forwarded-for", b"203.0.113.5, 10.89.0.1")],
+    )
+    assert get_client_ip(request) == "203.0.113.5"
+
+
+def test_all_trusted_forwarded_chain_keeps_peer_not_leftmost(monkeypatch):
+    _set_trusted(monkeypatch, "10.89.0.10/32", "10.89.0.1/32")
+    request = _request(
+        peer="10.89.0.10",
+        headers=[(b"x-forwarded-for", b"10.89.0.1, 10.89.0.10")],
+    )
+    assert get_client_ip(request) == "10.89.0.10"
+
+
+def test_spoofed_forwarded_prefix_is_ignored(monkeypatch):
+    _set_trusted(monkeypatch, "10.89.0.10/32", "10.89.0.1/32")
+    request = _request(
+        peer="10.89.0.10",
+        headers=[(b"x-forwarded-for", b"1.2.3.4, 203.0.113.9, 10.89.0.1")],
+    )
+    assert get_client_ip(request) == "203.0.113.9"
+
+
+def test_invalid_forwarded_entry_falls_back_to_peer(monkeypatch):
+    _set_trusted(monkeypatch, "10.89.0.10/32")
+    request = _request(
+        peer="10.89.0.10",
+        headers=[(b"x-forwarded-for", b"not-an-ip, 10.89.0.10")],
+    )
+    assert get_client_ip(request) == "10.89.0.10"
+
+
+def test_websocket_scope_uses_the_same_client_ip_parser(monkeypatch):
+    _set_trusted(monkeypatch, "10.89.0.10/32")
+    http_request = _request(
+        peer="10.89.0.10",
+        headers=[(b"x-forwarded-for", b"203.0.113.5, 10.89.0.10")],
+    )
+    ws_scope = {
+        "type": "websocket",
+        "client": ("10.89.0.10", 12345),
+        "headers": [(b"x-forwarded-for", b"203.0.113.5, 10.89.0.10")],
+    }
+    assert get_client_ip(http_request) == "203.0.113.5"
+    assert get_scope_client_ip(ws_scope) == "203.0.113.5"
+
+
+def test_websocket_endpoint_connects_with_corrected_client_ip(monkeypatch):
+    _set_trusted(monkeypatch, "10.89.0.10/32")
+    principal = AuthContext(
+        session_id="hash",
+        user_id="user-1",
+        email="user@example.com",
+        display_name="User",
+        tenant_id="tenant-1",
+        tenant_name="Workspace",
+        role="owner",
+    )
+    ws = AsyncMock()
+    ws.headers = {"origin": "https://markdown.906100.xyz"}
+    ws.scope = {
+        "type": "websocket",
+        "client": ("10.89.0.10", 12345),
+        "headers": [(b"x-forwarded-for", b"203.0.113.5, 10.89.0.10")],
+        "state": {"auth": principal},
+    }
+    ws.receive_text = AsyncMock(side_effect=WebSocketDisconnect())
+    with patch("app.main.get_task_status", return_value={"status": "processing"}), patch(
+        "app.main.ws_manager.connect", new_callable=AsyncMock, return_value=True
+    ) as connect:
+        asyncio.run(websocket_endpoint(ws, "task-1"))
+    connect.assert_awaited_once_with(
+        "task-1", ws, owner_id="tenant-1", client_ip="203.0.113.5"
+    )
 
 
 def test_owner_tokens_are_hashed_and_validated():
