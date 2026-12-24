@@ -1,4 +1,3 @@
-import datetime as dt
 import logging
 from pathlib import Path
 
@@ -11,7 +10,6 @@ from starlette.requests import Request
 from app.api.feedback import FeedbackRequest, submit_feedback
 from app.config import _origins_env
 from app.errors import install_error_handlers, public_error_message
-from app.services import rate_limiter
 from app.security import AuthContext
 from markitdown import FileConversionException
 
@@ -119,33 +117,6 @@ def test_origin_allowlist_rejects_wildcards_and_paths(monkeypatch):
         "https://example.com",
         "http://localhost:8080",
     )
-
-
-def test_rate_log_cleanup_applies_retention_and_row_cap(tmp_path, monkeypatch):
-    monkeypatch.setattr(rate_limiter, "STORAGE_DIR", tmp_path)
-    monkeypatch.setattr(rate_limiter, "RATE_LOG_RETENTION_DAYS", 7)
-    monkeypatch.setattr(rate_limiter, "RATE_LOG_MAX_ROWS", 2)
-    rate_limiter.init_rate_db()
-    conn = rate_limiter.get_rate_db()
-    now = dt.datetime.now(dt.UTC)
-    conn.executemany(
-        "INSERT INTO rate_log (ip, endpoint, created_at) VALUES (?, ?, ?)",
-        [
-            ("old", "convert/file", (now - dt.timedelta(days=30)).isoformat()),
-            ("new-1", "convert/file", (now - dt.timedelta(minutes=3)).isoformat()),
-            ("new-2", "convert/file", (now - dt.timedelta(minutes=2)).isoformat()),
-            ("new-3", "convert/file", (now - dt.timedelta(minutes=1)).isoformat()),
-        ],
-    )
-    conn.commit()
-    conn.close()
-
-    rate_limiter.cleanup_rate_logs()
-
-    conn = rate_limiter.get_rate_db()
-    rows = conn.execute("SELECT ip FROM rate_log ORDER BY id").fetchall()
-    conn.close()
-    assert [row["ip"] for row in rows] == ["new-2", "new-3"]
 
 
 def test_container_base_images_are_digest_pinned():

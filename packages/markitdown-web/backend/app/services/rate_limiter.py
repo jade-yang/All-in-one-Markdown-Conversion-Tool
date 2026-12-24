@@ -1,117 +1,119 @@
+"""Tenant-scoped conversion quota backed by the shared conversions table.
+
+Quota is owned by the authenticated tenant (the same key used by dashboard
+and history), never by a client IP that can be shared behind NAT/proxies or
+spoofed through forwarding headers. Counting and reservation happen in one
+SQLite ``BEGIN IMMEDIATE`` transaction so concurrent submissions are
+serialized and cannot both slip past the limit.
 """
-IP-based rate limiter for conversion submissions.
-"""
+
+from __future__ import annotations
 
 import datetime as _dt
-import sqlite3
-from pathlib import Path
 
-from ..config import RATE_LOG_MAX_ROWS, RATE_LOG_RETENTION_DAYS, STORAGE_DIR
-from ..storage_security import harden_existing_private_file, harden_private_file
+from ..db import database as db
 
 BATCH_LIMIT = 3
 FIVE_HOUR_LIMIT = 30
 DAILY_LIMIT = 90
+FIVE_HOUR_WINDOW = _dt.timedelta(hours=5)
 
 
-def get_rate_db() -> sqlite3.Connection:
-    db_path = STORAGE_DIR / "db" / "rate_limit.db"
-    harden_private_file(db_path)
-    conn = sqlite3.connect(str(db_path), timeout=10, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA trusted_schema=OFF")
-    conn.execute("PRAGMA secure_delete=ON")
-    harden_existing_private_file(Path(str(db_path) + "-wal"))
-    harden_existing_private_file(Path(str(db_path) + "-shm"))
-    return conn
+def _now() -> _dt.datetime:
+    return _dt.datetime.now(_dt.UTC)
 
 
-def init_rate_db() -> None:
-    conn = get_rate_db()
-    try:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS rate_log (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ip TEXT NOT NULL,
-                endpoint TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_rate_ip_time ON rate_log(ip, created_at)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_rate_created_at ON rate_log(created_at)"
-        )
-        _cleanup_rate_logs(conn)
-        conn.commit()
-    finally:
-        conn.close()
+def _format_utc(value: _dt.datetime | None) -> str | None:
+    if value is None:
+        return None
+    value = value.astimezone(_dt.UTC)
+    if value.microsecond:
+        # Round up to the next whole second so "after X" is never early.
+        value = value.replace(microsecond=0) + _dt.timedelta(seconds=1)
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _cleanup_rate_logs(conn: sqlite3.Connection) -> int:
-    cutoff = (
-        _dt.datetime.now(_dt.UTC) - _dt.timedelta(days=RATE_LOG_RETENTION_DAYS)
-    ).isoformat()
-    cursor = conn.execute("DELETE FROM rate_log WHERE created_at < ?", (cutoff,))
-    deleted = max(cursor.rowcount, 0)
-    conn.execute(
-        "DELETE FROM rate_log WHERE id NOT IN "
-        "(SELECT id FROM rate_log ORDER BY id DESC LIMIT ?)",
-        (RATE_LOG_MAX_ROWS,),
+def _reset_times(usage: dict) -> tuple[_dt.datetime, _dt.datetime]:
+    daily_reset = usage["next_day"]
+    oldest = usage["oldest_5h"]
+    five_reset = oldest + FIVE_HOUR_WINDOW if oldest else usage["now"]
+    return daily_reset, five_reset
+
+
+def _daily_exceeded_message(usage: dict) -> str:
+    daily_reset, _ = _reset_times(usage)
+    return (
+        f"已超过当前账号每日转换上限（{DAILY_LIMIT} 个文件），"
+        f"请在 {_format_utc(daily_reset)} 后重试"
     )
-    return deleted
 
 
-def cleanup_rate_logs() -> int:
-    """Apply retention and a hard row cap to the rate-limit table."""
-    conn = get_rate_db()
-    try:
-        deleted = _cleanup_rate_logs(conn)
-        conn.commit()
-        return deleted
-    finally:
-        conn.close()
+def _five_hour_exceeded_message(usage: dict) -> str:
+    _, five_reset = _reset_times(usage)
+    return (
+        f"已超过当前账号 5 小时转换上限（{FIVE_HOUR_LIMIT} 个文件），"
+        f"请在 {_format_utc(five_reset)} 后重试"
+    )
 
 
-def _now() -> str:
-    return _dt.datetime.now(_dt.UTC).isoformat()
+def _violation(usage: dict) -> str | None:
+    daily_exceeded = usage["used_today"] + 1 > DAILY_LIMIT
+    five_exceeded = usage["used_5h"] + 1 > FIVE_HOUR_LIMIT
+    if not daily_exceeded and not five_exceeded:
+        return None
+    if daily_exceeded and five_exceeded:
+        daily_reset, five_reset = _reset_times(usage)
+        if five_reset > daily_reset:
+            return _five_hour_exceeded_message(usage)
+        return _daily_exceeded_message(usage)
+    if daily_exceeded:
+        return _daily_exceeded_message(usage)
+    return _five_hour_exceeded_message(usage)
 
 
-def _usage(conn: sqlite3.Connection, ip: str) -> tuple[int, int]:
-    now = _dt.datetime.now(_dt.UTC)
-    today = now.strftime("%Y-%m-%d")
-    five_hours_ago = (now - _dt.timedelta(hours=5)).isoformat()
-    daily = conn.execute(
-        "SELECT COUNT(*) FROM rate_log WHERE ip = ? AND created_at LIKE ?",
-        (ip, f"{today}%"),
-    ).fetchone()[0]
-    five_hour = conn.execute(
-        "SELECT COUNT(*) FROM rate_log WHERE ip = ? AND created_at >= ?",
-        (ip, five_hours_ago),
-    ).fetchone()[0]
-    return daily, five_hour
+def reserve_conversion(
+    tenant_id: str,
+    *,
+    task_id: str,
+    created_by: str,
+    client_ip: str = "",
+    filename: str | None = None,
+    source_url: str | None = None,
+    file_size: int | None = None,
+    detected_format: str | None = None,
+    now: _dt.datetime | None = None,
+) -> tuple[bool, str]:
+    """Atomically check tenant quota and persist the processing task row.
 
-
-def reserve_conversion(ip: str, endpoint: str = "convert/file") -> tuple[bool, str]:
-    """Atomically check and consume quota, preventing concurrent bypasses."""
-    conn = get_rate_db()
+    The conversion worker later updates this same row (preserving
+    ``created_at``), so the quota ledger and the task lifecycle share one
+    source of truth.
+    """
+    conn = db.get_db()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        daily, five_hour = _usage(conn, ip)
-        if daily + 1 > DAILY_LIMIT:
+        current = now or _now()
+        usage = db.compute_quota_usage(conn, tenant_id, current)
+        reason = _violation(usage)
+        if reason:
             conn.rollback()
-            return False, f"已超过每日转换上限（{DAILY_LIMIT} 个文件）"
-        if five_hour + 1 > FIVE_HOUR_LIMIT:
-            conn.rollback()
-            return False, f"已超过 5 小时转换上限（{FIVE_HOUR_LIMIT} 个文件）"
+            return False, reason
         conn.execute(
-            "INSERT INTO rate_log (ip, endpoint, created_at) VALUES (?, ?, ?)",
-            (ip, endpoint, _now()),
+            "INSERT INTO conversions "
+            "(task_id, tenant_id, created_by, client_ip, status, filename, "
+            "source_url, file_size, detected_format, created_at) "
+            "VALUES (?, ?, ?, ?, 'processing', ?, ?, ?, ?, ?)",
+            (
+                task_id,
+                tenant_id,
+                created_by,
+                client_ip,
+                filename,
+                source_url,
+                file_size,
+                detected_format,
+                current.isoformat(),
+            ),
         )
         conn.commit()
         return True, ""
@@ -122,29 +124,23 @@ def reserve_conversion(ip: str, endpoint: str = "convert/file") -> tuple[bool, s
         conn.close()
 
 
-def check_rate_limit(ip: str, batch_count: int = 1) -> tuple[bool, str]:
-    conn = get_rate_db()
+def get_tenant_limits(
+    tenant_id: str, now: _dt.datetime | None = None
+) -> dict:
+    """Return current tenant quota usage and the next reset instants."""
+    current = now or _now()
+    conn = db.get_db()
     try:
-        daily, five_hour = _usage(conn, ip)
+        usage = db.compute_quota_usage(conn, tenant_id, current)
     finally:
         conn.close()
-    if daily + batch_count > DAILY_LIMIT:
-        return False, f"已超过每日转换上限（{DAILY_LIMIT} 个文件）"
-    if five_hour + batch_count > FIVE_HOUR_LIMIT:
-        return False, f"已超过 5 小时转换上限（{FIVE_HOUR_LIMIT} 个文件）"
-    return True, ""
-
-
-def get_ip_limits(ip: str) -> dict:
-    conn = get_rate_db()
-    try:
-        daily, five_hour = _usage(conn, ip)
-    finally:
-        conn.close()
+    daily_reset, five_reset = _reset_times(usage)
     return {
-        "used_today": daily,
+        "used_today": usage["used_today"],
         "daily_limit": DAILY_LIMIT,
-        "used_5h": five_hour,
+        "used_5h": usage["used_5h"],
         "five_hour_limit": FIVE_HOUR_LIMIT,
         "batch_limit": BATCH_LIMIT,
+        "daily_reset_at": _format_utc(daily_reset),
+        "five_hour_reset_at": _format_utc(five_reset),
     }

@@ -21,7 +21,6 @@ from ..db.database import (
     list_all_task_ids,
     list_terminal_tasks_completed_before,
 )
-from .rate_limiter import cleanup_rate_logs
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +119,6 @@ def cleanup_expired_data() -> int:
     if swept:
         logger.info("Swept %d orphan files", swept)
 
-    cleanup_rate_logs()
     delete_expired_sessions()
     return len(task_ids)
 

@@ -31,7 +31,7 @@ from ..config import (
 from ..models.schemas import ConvertUrlRequest, TaskResponse, TaskStatusResponse
 from ..db.database import get_task_status
 from ..services.convert_service import convert_service
-from ..services.rate_limiter import get_ip_limits, reserve_conversion
+from ..services.rate_limiter import get_tenant_limits, reserve_conversion
 from ..services.upload_validation import UploadValidationError, validate_upload_content
 from ..security import AuthContext, get_client_ip, require_permission
 
@@ -131,10 +131,6 @@ async def convert_file_endpoint(
             detail=f"不支持的文件格式: {ext}。支持的格式: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
         )
 
-    allowed, reason = reserve_conversion(ip, "convert/file")
-    if not allowed:
-        raise HTTPException(status_code=429, detail=reason)
-
     task_id = str(uuid.uuid4())
     temporary_path = UPLOAD_DIR / f".{task_id}.upload"
     file_path = UPLOAD_DIR / f"{task_id}{ext}"
@@ -159,6 +155,21 @@ async def convert_file_endpoint(
         await asyncio.to_thread(os.replace, temporary_path, file_path)
     finally:
         temporary_path.unlink(missing_ok=True)
+
+    # Reserve only after the upload passed format/size/content validation so
+    # rejected files never consume tenant quota.
+    allowed, reason = reserve_conversion(
+        tenant_id,
+        task_id=task_id,
+        created_by=principal.user_id,
+        client_ip=ip,
+        filename=filename,
+        file_size=file_size,
+        detected_format=ext,
+    )
+    if not allowed:
+        file_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=429, detail=reason)
 
     background_tasks.add_task(
         convert_service.convert_file,
@@ -190,11 +201,18 @@ async def convert_url_endpoint(
     ip = get_client_ip(request)
     tenant_id = principal.tenant_id
 
-    allowed, reason = reserve_conversion(ip, "convert/url")
-    if not allowed:
-        raise HTTPException(status_code=429, detail=reason)
+    # Validate syntax before consuming quota so invalid URLs are free.
     safe_url = await asyncio.to_thread(_validate_url, req.url)
     task_id = str(uuid.uuid4())
+    allowed, reason = reserve_conversion(
+        tenant_id,
+        task_id=task_id,
+        created_by=principal.user_id,
+        client_ip=ip,
+        source_url=safe_url,
+    )
+    if not allowed:
+        raise HTTPException(status_code=429, detail=reason)
 
     background_tasks.add_task(
         convert_service.convert_url,
@@ -213,9 +231,10 @@ async def convert_url_endpoint(
 
 
 @router.get("/limits")
-async def get_limits(request: Request):
-    ip = get_client_ip(request)
-    return get_ip_limits(ip)
+async def get_limits(
+    principal: AuthContext = Depends(require_permission("conversion:read")),
+):
+    return get_tenant_limits(principal.tenant_id)
 
 
 @router.get("/{task_id}", response_model=TaskStatusResponse)

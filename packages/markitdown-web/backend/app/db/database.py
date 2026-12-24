@@ -6,8 +6,81 @@ import datetime as _dt
 import sqlite3
 from pathlib import Path
 
-from ..config import DATABASE_PATH, RESULT_PREVIEW_LIMIT
+from ..config import (
+    CONVERSION_TIMEOUT_SECONDS,
+    DATABASE_PATH,
+    RESULT_PREVIEW_LIMIT,
+    STALE_TASK_HOURS,
+)
 from ..storage_security import harden_existing_private_file, harden_private_file
+
+
+def _parse_utc(value) -> _dt.datetime | None:
+    if isinstance(value, _dt.datetime):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = _dt.datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_dt.UTC)
+    return parsed.astimezone(_dt.UTC)
+
+
+def compute_quota_usage(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    now: _dt.datetime | None = None,
+) -> dict:
+    """Count quota-occupying conversions for one tenant from the shared table.
+
+    Only successful conversions and non-stale in-flight processing rows
+    occupy quota. Failed tasks and processing rows older than the stale-task
+    grace period (which cleanup is about to fail) are excluded so they cannot
+    lock a tenant out.
+    """
+    now = now or _dt.datetime.now(_dt.UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=_dt.UTC)
+    now = now.astimezone(_dt.UTC)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    next_day = day_start + _dt.timedelta(days=1)
+    five_start = now - _dt.timedelta(hours=5)
+    grace_hours = max(STALE_TASK_HOURS, CONVERSION_TIMEOUT_SECONDS / 3600.0)
+    stale_cutoff = now - _dt.timedelta(hours=grace_hours)
+    query_start = min(day_start, five_start)
+    rows = conn.execute(
+        "SELECT created_at FROM conversions "
+        "WHERE tenant_id=? "
+        "AND (status='completed' OR (status='processing' AND created_at>=?)) "
+        "AND created_at>=?",
+        (tenant_id, stale_cutoff.isoformat(), query_start.isoformat()),
+    ).fetchall()
+    used_today = 0
+    used_5h = 0
+    oldest_5h = None
+    for row in rows:
+        created = _parse_utc(row["created_at"])
+        if created is None:
+            continue
+        if day_start <= created < next_day:
+            used_today += 1
+        if created >= five_start:
+            used_5h += 1
+            if oldest_5h is None or created < oldest_5h:
+                oldest_5h = created
+    return {
+        "used_today": used_today,
+        "used_5h": used_5h,
+        "oldest_5h": oldest_5h,
+        "day_start": day_start,
+        "next_day": next_day,
+        "five_start": five_start,
+        "now": now,
+    }
 
 
 def _now() -> str:
@@ -102,9 +175,17 @@ def save_task(
 ):
     conn = get_db()
     conn.execute(
-        "INSERT OR REPLACE INTO conversions "
+        "INSERT INTO conversions "
         "(task_id, tenant_id, created_by, client_ip, status, filename, source_url, file_size, "
-        "detected_format, error_message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "detected_format, error_message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(task_id) DO UPDATE SET "
+        "tenant_id=excluded.tenant_id, created_by=excluded.created_by, "
+        "client_ip=excluded.client_ip, status=excluded.status, "
+        "filename=COALESCE(excluded.filename, conversions.filename), "
+        "source_url=COALESCE(excluded.source_url, conversions.source_url), "
+        "file_size=COALESCE(excluded.file_size, conversions.file_size), "
+        "detected_format=COALESCE(excluded.detected_format, conversions.detected_format), "
+        "error_message=excluded.error_message",
         (
             task_id,
             tenant_id,
@@ -323,7 +404,6 @@ def list_all_task_ids() -> set[str]:
 def get_dashboard_stats(tenant_id):
     conn = get_db()
     now = _dt.datetime.now(_dt.UTC)
-    today = now.strftime("%Y-%m-%d")
     total_all = conn.execute(
         "SELECT COUNT(*) FROM conversions WHERE tenant_id=?", (tenant_id,)
     ).fetchone()[0]
@@ -331,10 +411,7 @@ def get_dashboard_stats(tenant_id):
         "SELECT COUNT(*) FROM conversions WHERE tenant_id=? AND status='completed'",
         (tenant_id,),
     ).fetchone()[0]
-    total_today = conn.execute(
-        "SELECT COUNT(*) FROM conversions WHERE tenant_id=? AND created_at LIKE ?",
-        (tenant_id, f"{today}%"),
-    ).fetchone()[0]
+    total_today = compute_quota_usage(conn, tenant_id, now)["used_today"]
     total_chars = conn.execute(
         "SELECT COALESCE(SUM(markdown_length), 0) FROM conversions "
         "WHERE tenant_id=? AND status='completed'",

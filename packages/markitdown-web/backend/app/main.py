@@ -18,7 +18,6 @@ from .api.dashboard import router as dashboard_router
 from .api.feedback import router as feedback_router
 from .ws.manager import ws_manager
 from .db.database import init_db, get_task_status
-from .services.rate_limiter import init_rate_db
 from .services.maintenance import cleanup_expired_data
 from .security import AuthMiddleware, get_scope_client_ip, scope_auth
 from .errors import install_error_handlers
@@ -74,7 +73,6 @@ async def _periodic_cleanup() -> None:
 async def startup():
     global _cleanup_task
     init_db()
-    init_rate_db()
     await asyncio.to_thread(cleanup_expired_data)
     _cleanup_task = asyncio.create_task(_periodic_cleanup())
 
