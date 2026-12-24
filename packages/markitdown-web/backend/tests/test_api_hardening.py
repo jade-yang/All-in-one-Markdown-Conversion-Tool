@@ -1,4 +1,3 @@
-import datetime as dt
 import logging
 from pathlib import Path
 
@@ -11,7 +10,6 @@ from starlette.requests import Request
 from app.api.feedback import FeedbackRequest, submit_feedback
 from app.config import _origins_env
 from app.errors import install_error_handlers, public_error_message
-from app.services import rate_limiter
 from app.security import AuthContext
 from markitdown import FileConversionException
 
@@ -121,33 +119,6 @@ def test_origin_allowlist_rejects_wildcards_and_paths(monkeypatch):
     )
 
 
-def test_rate_log_cleanup_applies_retention_and_row_cap(tmp_path, monkeypatch):
-    monkeypatch.setattr(rate_limiter, "STORAGE_DIR", tmp_path)
-    monkeypatch.setattr(rate_limiter, "RATE_LOG_RETENTION_DAYS", 7)
-    monkeypatch.setattr(rate_limiter, "RATE_LOG_MAX_ROWS", 2)
-    rate_limiter.init_rate_db()
-    conn = rate_limiter.get_rate_db()
-    now = dt.datetime.now(dt.UTC)
-    conn.executemany(
-        "INSERT INTO rate_log (ip, endpoint, created_at) VALUES (?, ?, ?)",
-        [
-            ("old", "convert/file", (now - dt.timedelta(days=30)).isoformat()),
-            ("new-1", "convert/file", (now - dt.timedelta(minutes=3)).isoformat()),
-            ("new-2", "convert/file", (now - dt.timedelta(minutes=2)).isoformat()),
-            ("new-3", "convert/file", (now - dt.timedelta(minutes=1)).isoformat()),
-        ],
-    )
-    conn.commit()
-    conn.close()
-
-    rate_limiter.cleanup_rate_logs()
-
-    conn = rate_limiter.get_rate_db()
-    rows = conn.execute("SELECT ip FROM rate_log ORDER BY id").fetchall()
-    conn.close()
-    assert [row["ip"] for row in rows] == ["new-2", "new-3"]
-
-
 def test_container_base_images_are_digest_pinned():
     root = Path(__file__).resolve().parents[4]
     dockerfiles = [
@@ -166,18 +137,40 @@ def test_container_base_images_are_digest_pinned():
         assert all("@sha256:" in line for line in from_lines), dockerfile
 
 
-def test_hsts_is_conditional_and_duplicated_for_static_assets():
+def test_hsts_is_only_added_by_the_outer_proxy_config():
+    root = Path(__file__).resolve().parents[4]
+    outer = (root / "packages/markitdown-web/nginx/nginx.conf").read_text(
+        encoding="utf-8"
+    )
+    inner = (root / "packages/markitdown-web/frontend/nginx.conf").read_text(
+        encoding="utf-8"
+    )
+    assert "map $forwarded_proto $hsts_header" in outer
+    assert 'https   "max-age=31536000; includeSubDomains";' in outer
+    assert outer.count("add_header Strict-Transport-Security $hsts_header always;") == 2
+    # The inner frontend nginx must not add HSTS: host OpenResty (or the outer
+    # template) already emits it, and two identical headers were observed.
+    assert "add_header Strict-Transport-Security" not in inner
+    assert "$hsts_header" not in inner
+
+
+def test_proxy_configs_pass_through_client_ip_instead_of_appending_gateway():
     root = Path(__file__).resolve().parents[4]
     for relative_path in (
         "packages/markitdown-web/nginx/nginx.conf",
         "packages/markitdown-web/frontend/nginx.conf",
     ):
         content = (root / relative_path).read_text(encoding="utf-8")
-        assert "map $forwarded_proto $hsts_header" in content
-        assert 'https   "max-age=31536000; includeSubDomains";' in content
+        assert "$proxy_add_x_forwarded_for" not in content
+        assert "map $http_x_real_ip $client_real_ip" in content
+        assert "map $http_x_forwarded_for $client_forwarded_for" in content
+        assert content.count("proxy_set_header X-Real-IP $client_real_ip;") == 3
         assert (
-            content.count("add_header Strict-Transport-Security $hsts_header always;")
-            == 2
+            content.count("proxy_set_header X-Forwarded-For $client_forwarded_for;")
+            == 3
+        )
+        assert (
+            content.count("proxy_set_header X-Forwarded-Proto $forwarded_proto;") == 3
         )
 
 
@@ -197,3 +190,58 @@ def test_frontend_lockfile_uses_only_the_official_npm_registry():
     assert "registry=https://registry.npmjs.org/" in (frontend / ".npmrc").read_text(
         encoding="utf-8"
     )
+
+
+def test_compose_configs_publish_outer_port_on_loopback_only():
+    root = Path(__file__).resolve().parents[4]
+    compose_files = {
+        "docker-compose.yml": "127.0.0.1:${PORT:-9090}:80",
+        "packages/markitdown-web/docker-compose.yml": "127.0.0.1:${PORT:-8080}:80",
+    }
+    for relative_path, binding in compose_files.items():
+        content = (root / relative_path).read_text(encoding="utf-8")
+        assert binding in content
+        assert "RATE_LOG_" not in content
+        assert "CONVERT_SUBMIT_PER_MINUTE=${CONVERT_SUBMIT_PER_MINUTE:-30}" in content
+        assert "CONVERT_SUBMIT_PER_HOUR" in content
+    package_compose = (root / "packages/markitdown-web/docker-compose.yml").read_text(
+        encoding="utf-8"
+    )
+    assert '- "8080:80"' not in package_compose
+    assert "- 8080:80" not in package_compose
+
+
+def test_deprecated_rate_log_settings_are_removed_and_docs_are_synced():
+    root = Path(__file__).resolve().parents[4]
+    package = root / "packages/markitdown-web"
+    for relative_path in (
+        "backend/app/config.py",
+        ".env.example",
+        "README.md",
+        "README-Docker.md",
+    ):
+        content = (package / relative_path).read_text(encoding="utf-8")
+        assert "RATE_LOG_" not in content, relative_path
+
+    docker_readme = (package / "README-Docker.md").read_text(encoding="utf-8")
+    assert "$proxy_add_x_forwarded_for" not in docker_readme
+    assert "内层 nginx" in docker_readme and "不可公网直连" in docker_readme
+    assert "127.0.0.1:${PORT:-8080}" in docker_readme
+    assert "CONVERT_SUBMIT_PER_MINUTE" in docker_readme
+    assert "CONVERT_SUBMIT_PER_HOUR" in docker_readme
+    assert "AUTH_HASH_MAX_CONCURRENCY" in docker_readme
+    assert "TRUSTED_PROXIES" in docker_readme
+    assert "real_ip_header CF-Connecting-IP" in docker_readme
+    assert "set_real_ip_from" in docker_readme
+
+    readme = (package / "README.md").read_text(encoding="utf-8")
+    assert "127.0.0.1:${PORT:-8080}" in readme
+
+    env_example = (package / ".env.example").read_text(encoding="utf-8")
+    for key in (
+        "CONVERT_SUBMIT_PER_MINUTE",
+        "CONVERT_SUBMIT_PER_HOUR",
+        "CONVERT_SUBMIT_MAX_TRACKED_TENANTS",
+    ):
+        assert key in env_example
+        assert hasattr(__import__("app.config", fromlist=[key]), key)

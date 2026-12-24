@@ -92,6 +92,33 @@ DOCS_ENABLED = _bool_env("DOCS_ENABLED", False)
 REGISTRATION_ENABLED = _bool_env("REGISTRATION_ENABLED", True)
 AUTH_SESSION_TTL_DAYS = _positive_int_env("AUTH_SESSION_TTL_DAYS", 30)
 AUTH_COOKIE_NAME = "markitdown_session"
+AUTH_HASH_MAX_CONCURRENCY = _positive_int_env("AUTH_HASH_MAX_CONCURRENCY", 2)
+AUTH_HASH_MAX_QUEUE = _positive_int_env("AUTH_HASH_MAX_QUEUE", 8)
+AUTH_HASH_WAIT_TIMEOUT_SECONDS = _positive_float_env(
+    "AUTH_HASH_WAIT_TIMEOUT_SECONDS", 5.0
+)
+AUTH_HASH_RETRY_AFTER_SECONDS = _positive_float_env(
+    "AUTH_HASH_RETRY_AFTER_SECONDS", 2.0
+)
+AUTH_MAX_FAILED_LOGINS = _positive_int_env("AUTH_MAX_FAILED_LOGINS", 5)
+AUTH_FAILURE_WINDOW_SECONDS = _positive_int_env("AUTH_FAILURE_WINDOW_SECONDS", 900)
+AUTH_LOCKOUT_BASE_SECONDS = _positive_int_env("AUTH_LOCKOUT_BASE_SECONDS", 60)
+AUTH_LOCKOUT_MAX_SECONDS = _positive_int_env("AUTH_LOCKOUT_MAX_SECONDS", 900)
+AUTH_IP_WINDOW_SECONDS = _positive_int_env("AUTH_IP_WINDOW_SECONDS", 900)
+AUTH_LOGIN_IP_LIMIT = _positive_int_env("AUTH_LOGIN_IP_LIMIT", 30)
+AUTH_REGISTER_IP_LIMIT = _positive_int_env("AUTH_REGISTER_IP_LIMIT", 10)
+AUTH_MAX_TRACKED_KEYS = _positive_int_env("AUTH_MAX_TRACKED_KEYS", 10000)
+
+# Per-tenant submission rate limit for /convert/file and /convert/url. This
+# counts every attempt (including invalid/failed submissions) independently
+# from the 30/5h and 90/day successful-conversion quota. Keep the per-minute
+# default above the frontend's 20-file batch cap: a full batch is uploaded
+# serially and must not hit the limiter before the user's last file.
+CONVERT_SUBMIT_PER_MINUTE = _positive_int_env("CONVERT_SUBMIT_PER_MINUTE", 30)
+CONVERT_SUBMIT_PER_HOUR = _positive_int_env("CONVERT_SUBMIT_PER_HOUR", 120)
+CONVERT_SUBMIT_MAX_TRACKED_TENANTS = _positive_int_env(
+    "CONVERT_SUBMIT_MAX_TRACKED_TENANTS", 10000
+)
 
 # Same-origin deployments need no CORS allowlist. Cross-origin clients must be
 # opted in explicitly with exact origins; wildcards and credentials in URLs are
@@ -115,8 +142,6 @@ RESULT_TTL_HOURS = _positive_int_env("RESULT_TTL_HOURS", 24)
 UPLOAD_TTL_HOURS = _positive_int_env("UPLOAD_TTL_HOURS", 1)
 STALE_TASK_HOURS = _positive_int_env("STALE_TASK_HOURS", 6)
 CLEANUP_INTERVAL_SECONDS = _positive_int_env("CLEANUP_INTERVAL_SECONDS", 3600)
-RATE_LOG_RETENTION_DAYS = _positive_int_env("RATE_LOG_RETENTION_DAYS", 7)
-RATE_LOG_MAX_ROWS = _positive_int_env("RATE_LOG_MAX_ROWS", 100000)
 
 ALLOWED_EXTENSIONS = {
     ".pdf",

@@ -47,6 +47,8 @@ curl http://localhost:8080/api/v1/health
 open http://localhost:8080
 ```
 
+> 安全边界：`docker-compose.yml` 将 frontend 端口绑定到 `127.0.0.1:${PORT:-8080}`，内层 nginx **不可公网直连**。对外服务请通过本机可信外层反向代理（宿主机 OpenResty/Nginx）访问，并由外层覆盖 `X-Real-IP` / `X-Forwarded-For` / `X-Forwarded-Proto` 后转发到本机端口。
+
 ## 环境变量 (.env)
 
 | 变量 | 默认值 | 说明 |
@@ -65,11 +67,16 @@ open http://localhost:8080
 | `RESULT_TTL_HOURS` | `24` | 转换结果保留小时数 |
 | `CLEANUP_INTERVAL_SECONDS` | `3600` | TTL 清理执行间隔 |
 | `RESULT_SLICE_MAX_CHARS` | `1000000` | 单次内容分片最大字符数 |
-| `RATE_LOG_RETENTION_DAYS` / `RATE_LOG_MAX_ROWS` | `7` / `100000` | 限流日志保留天数与硬性行数上限 |
+| `CONVERT_SUBMIT_PER_MINUTE` / `CONVERT_SUBMIT_PER_HOUR` | `30` / `120` | 每租户转换提交滑动窗口限速，统计 `/file` 与 `/url` 的所有尝试（含校验失败、必然失败、成功及 429 前尝试），独立于 30/5h 与 90/日配额。前端单批最多 20 个文件且逐个串行提交，因此每分钟默认值保留 30 以覆盖整批并留余量，**不要低于 20**；小时限额 120 同样需覆盖整批。调高分钟或小时提交限速不会放宽 30/5h 与 90/日的成功转换配额。进程内实现，多 worker/多实例需集中式存储 |
+| `CONVERT_SUBMIT_MAX_TRACKED_TENANTS` | `10000` | 进程内提交限速窗口的租户键上限（有界 LRU） |
 | `CORS_ALLOWED_ORIGINS` / `WS_ALLOWED_ORIGINS` | CORS 空 / WS 本地与生产源 | 逗号分隔的精确来源白名单；CORS 默认关闭跨域 |
 | `DOCS_ENABLED` | `false` | 显式开启后才暴露 `/docs`、`/redoc` 和 `/openapi.json` |
 | `REGISTRATION_ENABLED` | `true` | 是否允许通过 `/api/v1/auth/register` 创建个人账户与工作区 |
 | `AUTH_SESSION_TTL_DAYS` | `30` | HttpOnly 会话 Cookie 与数据库会话的有效期 |
+| `AUTH_HASH_MAX_CONCURRENCY` / `AUTH_HASH_MAX_QUEUE` / `AUTH_HASH_WAIT_TIMEOUT_SECONDS` / `AUTH_HASH_RETRY_AFTER_SECONDS` | `2` / `8` / `5.0` / `2.0` | 异步密码哈希闸门并发、排队上限、等待超时与饱和 `Retry-After` |
+| `AUTH_MAX_FAILED_LOGINS` / `AUTH_FAILURE_WINDOW_SECONDS` / `AUTH_LOCKOUT_BASE_SECONDS` / `AUTH_LOCKOUT_MAX_SECONDS` | `5` / `900` / `60` / `900` | 账号失败锁定阈值、统计窗口与可逆指数退避锁定上限 |
+| `AUTH_IP_WINDOW_SECONDS` / `AUTH_LOGIN_IP_LIMIT` / `AUTH_REGISTER_IP_LIMIT` / `AUTH_MAX_TRACKED_KEYS` | `900` / `30` / `10` / `10000` | 认证 IP 滑窗限速与进程内键数量上限 |
+| `TRUSTED_PROXIES` | `10.89.0.10` | 后端信任的直接代理地址（Compose 中为 frontend 容器）；不要加入未经 real-IP 验证的 Cloudflare 网段 |
 | `WS_MAX_CONNECTIONS_PER_OWNER` | `5` | 每个会话最大 WebSocket 连接数 |
 | `WS_MAX_CONNECTIONS_PER_IP` | `20` | 每个 IP 最大 WebSocket 连接数 |
 | `WS_MAX_MESSAGE_BYTES` | `4096` | WebSocket 消息上限 |
@@ -89,11 +96,11 @@ open http://localhost:8080
 | `MARKITDOWN_MAX_ARCHIVE_DEPTH` | `5` | 嵌套归档深度上限 |
 | `EXIFTOOL_PATH` | `/usr/bin/exiftool` | exiftool 路径 |
 
-后端与 worker 容器均以 UID/GID `10001:10001` 的非 root 用户运行。Compose 默认启用只读根文件系统、`tmpfs`、能力裁剪、`no-new-privileges`、PID/CPU/内存上限和日志轮转；后端仅信任前端容器的固定地址 `10.89.0.10`，其他来源的 `X-Forwarded-For` 会被忽略。如果前面还有宿主机 Nginx，请把它的源地址加入 `TRUSTED_PROXIES`（例如 `10.89.0.10,172.17.0.1`）。
+后端与 worker 容器均以 UID/GID `10001:10001` 的非 root 用户运行。Compose 默认启用只读根文件系统、`tmpfs`、能力裁剪、`no-new-privileges`、PID/CPU/内存上限和日志轮转。后端直接信任的 peer 是 frontend 容器的固定地址 `10.89.0.10`（`TRUSTED_PROXIES` 默认值）；frontend 将外层传入的 `X-Real-IP` / `X-Forwarded-For` / `X-Forwarded-Proto` 透传给后端。**内层 nginx 不可公网直连**：`docker-compose.yml` 仅绑定 `127.0.0.1:${PORT:-8080}`；若改用其他拓扑，必须限制只有可信外层代理能访问内层 nginx，并由外层用真实客户端地址覆盖转发头。不要随意把宿主机或 Cloudflare 网段加入 `TRUSTED_PROXIES`；生产使用 Cloudflare 时，宿主机 OpenResty 必须先配置 `real_ip_header CF-Connecting-IP` 与 `set_real_ip_from` 并验证，未完成前保持 `TRUSTED_PROXIES=10.89.0.10`（否则登录/注册限速与 WS 每 IP 连接限制会按 Cloudflare POP 分桶）。
 
 账户使用 scrypt 密码哈希和 HttpOnly 随机会话 Cookie；数据库只保存会话令牌的 SHA-256 摘要。所有受保护 API 与 WebSocket 都由统一认证中间件绑定到当前用户的有效租户，转换历史、结果下载和仪表盘查询均按 `tenant_id` 隔离。`X-Tenant-ID` 只能切换到当前用户已加入的工作区，不能跨租户访问。
 
-API 文档路径默认关闭；需要调试时仅在受控环境设置 `DOCS_ENABLED=true`。未捕获异常返回统一的 `500 {"detail":"内部服务器错误"}`，转换失败只返回分类后的安全提示，日志记录任务 ID 和异常类型，不记录文件名、URL、反馈正文或转换内容。限流表按保留天数清理，并受 `RATE_LOG_MAX_ROWS` 硬性行数上限约束。
+API 文档路径默认关闭；需要调试时仅在受控环境设置 `DOCS_ENABLED=true`。未捕获异常返回统一的 `500 {"detail":"内部服务器错误"}`，转换失败只返回分类后的安全提示，日志记录任务 ID 和异常类型，不记录文件名、URL、反馈正文或转换内容。旧 `rate_limit.db` / `rate_log` 已不再使用，生产残留文件需在备份确认后人工清理；当前配额以 `conversions` 软删除台账为唯一来源，并另有每租户提交滑动窗口限速（`CONVERT_SUBMIT_PER_MINUTE` / `CONVERT_SUBMIT_PER_HOUR`）限制失败/无效提交。
 
 上传文件在入队前会校验扩展名对应的文件头、ZIP/Office/EPUB 容器结构和文本编码，空文件、伪装扩展名和无效容器会被拒绝。SQLite 主库、WAL/SHM 文件及数据库目录在 POSIX 上分别限制为 `0600` 和 `0700`，并启用 `trusted_schema=OFF`、`secure_delete=ON` 等保护。
 
@@ -133,13 +140,13 @@ docker compose exec backend bash
 # 1. 安装 Certbot
 sudo apt install certbot python3-certbot-nginx
 
-# 2. 配置 Nginx 反向代理到 :8080
+# 2. 配置 Nginx 反向代理到 127.0.0.1:8080（内层端口仅监听本机）
 # /etc/nginx/sites-available/markdown.906100.xyz
 
 # 3. 获取证书
 sudo certbot --nginx -d markdown.906100.xyz
 
-# 示例 Nginx 配置:
+# 示例 Nginx 配置（可信外层；必须覆盖而不是追加客户端自带的转发头）:
 server {
     listen 443 ssl;
     server_name markdown.906100.xyz;
@@ -151,7 +158,7 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
 
         # WebSocket support
@@ -176,8 +183,9 @@ server {
 location ~ ^/api/v1/convert/[^/]+/download$ {
     proxy_pass http://backend:8000;
     proxy_set_header Host $host;
+    # 仅最外层可信代理覆盖这些头；内层 frontend 只透传，不追加网关地址
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_buffering off;
     proxy_request_buffering off;
@@ -187,11 +195,11 @@ location ~ ^/api/v1/convert/[^/]+/download$ {
 }
 ```
 
-> 该 location 与 `packages/markitdown-web/nginx/nginx.conf`（宿主机 SSL 反代）中的配置保持一致，两层 nginx 均关闭缓冲，保证全链路流式。
+> 该 location 的缓冲与流式设置与 `packages/markitdown-web/nginx/nginx.conf`（宿主机 SSL 反代模板）保持一致，两层 nginx 均关闭缓冲，保证全链路流式。`packages/markitdown-web/nginx/nginx.conf` 使用 `map` 透传外层可信 `X-Real-IP` / `X-Forwarded-For` / `X-Forwarded-Proto`；不要恢复追加容器网关地址的旧写法。如果外层前面还有 Cloudflare，请先按部署前置清单配置 `real_ip_header CF-Connecting-IP` + `set_real_ip_from` 并验证后再调整 `TRUSTED_PROXIES`。
 
 ## 安全响应头 (CSP / Security Headers)
 
-前端 Nginx 容器（`frontend/nginx.conf`）已内置一组安全响应头，覆盖所有响应路径（SPA 路由、静态资源、API 反代、WebSocket）：
+前端 Nginx 容器（`frontend/nginx.conf`）已内置一组安全响应头，覆盖所有响应路径（SPA 路由、静态资源、API 反代、WebSocket）；其中 HSTS 仅由外层反向代理（宿主 OpenResty 或 `packages/markitdown-web/nginx/nginx.conf` 模板）单层返回，前端容器不再重复添加：
 
 | 响应头 | 作用 |
 |--------|------|
@@ -200,7 +208,7 @@ location ~ ^/api/v1/convert/[^/]+/download$ {
 | `X-Content-Type-Options: nosniff` | 禁止 MIME 嗅探 |
 | `Referrer-Policy: strict-origin-when-cross-origin` | 限制 Referer 泄露 |
 | `Permissions-Policy` | 禁用摄像头/麦克风/地理位置/支付等敏感 API |
-| `Strict-Transport-Security` | 仅在 HTTPS 请求（含可信代理转发）下返回 `max-age=31536000; includeSubDomains` |
+| `Strict-Transport-Security` | 仅在 HTTPS 请求（含可信代理转发）下由外层反代返回一次 `max-age=31536000; includeSubDomains`；前端 nginx 不重复添加 |
 
 ### 当前 CSP 策略
 

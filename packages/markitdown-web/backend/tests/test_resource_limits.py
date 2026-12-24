@@ -54,7 +54,7 @@ def test_upload_stream_rejects_oversized_input_without_buffering_it_all(tmp_path
     assert destination.stat().st_size <= 5
 
 
-def test_url_submission_consumes_the_same_atomic_quota_as_files():
+def test_url_submission_reserves_tenant_quota_after_validation():
     tasks = BackgroundTasks()
     with patch.object(
         convert, "reserve_conversion", return_value=(True, "")
@@ -69,7 +69,11 @@ def test_url_submission_consumes_the_same_atomic_quota_as_files():
                 PRINCIPAL,
             )
         )
-    reserve.assert_called_once_with("203.0.113.10", "convert/url")
+    reserve.assert_called_once()
+    assert reserve.call_args.args[0] == "tenant-1"
+    assert reserve.call_args.kwargs["created_by"] == "user-1"
+    assert reserve.call_args.kwargs["source_url"] == "https://example.com/"
+    assert "203.0.113.10" not in reserve.call_args.args
     assert response.status == "processing"
     assert len(tasks.tasks) == 1
 
@@ -121,11 +125,8 @@ def test_ttl_cleanup_removes_expired_metadata_and_files(tmp_path):
         maintenance, "UPLOAD_DIR", uploads
     ), patch.object(maintenance, "RESULTS_DIR", results), patch.object(
         maintenance, "RESULT_TTL_HOURS", 1
-    ), patch.object(
-        rate_limiter, "STORAGE_DIR", tmp_path
     ):
         db.init_db()
-        rate_limiter.init_rate_db()
         db.save_task("old", "tenant-1", "user-1", "ip", "completed", filename="old.txt")
         db.save_task("new", "tenant-1", "user-1", "ip", "completed", filename="new.txt")
         conn = db.get_db()
@@ -199,12 +200,20 @@ def test_conversion_worker_timeout_is_mapped(tmp_path):
 
 
 def test_rate_limit_reservation_is_atomic_under_concurrency(tmp_path):
-    with patch.object(rate_limiter, "STORAGE_DIR", tmp_path), patch.object(
+    db_path = tmp_path / "db" / "test.db"
+    with patch.object(db, "DATABASE_PATH", db_path), patch.object(
         rate_limiter, "DAILY_LIMIT", 1
     ), patch.object(rate_limiter, "FIVE_HOUR_LIMIT", 100):
-        rate_limiter.init_rate_db()
+        db.init_db()
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(
-                pool.map(lambda _: rate_limiter.reserve_conversion("ip"), range(2))
+                pool.map(
+                    lambda index: rate_limiter.reserve_conversion(
+                        "tenant-1",
+                        task_id=f"task-{index}",
+                        created_by="user-1",
+                    ),
+                    range(2),
+                )
             )
     assert sum(allowed for allowed, _ in results) == 1

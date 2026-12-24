@@ -33,6 +33,8 @@ docker compose up --build
 
 Open **http://localhost:8080**.
 
+> `docker-compose.yml` only publishes the frontend nginx on `127.0.0.1:${PORT:-8080}`; do not expose the inner nginx directly to the public internet. Put a trusted reverse proxy in front, have it overwrite `X-Real-IP`, `X-Forwarded-For`, and `X-Forwarded-Proto`, and keep `TRUSTED_PROXIES=10.89.0.10` unless you have verified real-IP handling end to end. See `README-Docker.md` for the full deployment checklist.
+
 ## Supported Formats
 
 | Category | Extensions |

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import heapq
 import ipaddress
+import math
 import os
 import re
 import secrets
@@ -17,7 +19,14 @@ from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .config import AUTH_COOKIE_NAME, AUTH_SESSION_TTL_DAYS
+from .config import (
+    AUTH_COOKIE_NAME,
+    AUTH_HASH_MAX_CONCURRENCY,
+    AUTH_HASH_MAX_QUEUE,
+    AUTH_HASH_RETRY_AFTER_SECONDS,
+    AUTH_HASH_WAIT_TIMEOUT_SECONDS,
+    AUTH_SESSION_TTL_DAYS,
+)
 from .db.auth import authenticate_session, get_session
 
 OWNER_COOKIE_NAME = "markitdown_owner"
@@ -79,6 +88,19 @@ _PASSWORD_SCRYPT_N = 2**14
 _PASSWORD_SCRYPT_R = 8
 _PASSWORD_SCRYPT_P = 1
 _SESSION_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+
+# Placeholder verified against unknown or inactive accounts so login spends
+# the same scrypt work whether or not the email exists.
+DUMMY_PASSWORD_HASH = "$".join(
+    [
+        _PASSWORD_SCHEME,
+        str(_PASSWORD_SCRYPT_N),
+        str(_PASSWORD_SCRYPT_R),
+        str(_PASSWORD_SCRYPT_P),
+        "00" * 16,
+        "00" * 32,
+    ]
+)
 
 
 @dataclass(frozen=True)
@@ -167,8 +189,116 @@ def verify_password(password: str, encoded: str) -> bool:
         return False
 
 
+class PasswordHashSaturated(Exception):
+    """Raised when the bounded password-hashing queue is full or times out."""
+
+    def __init__(
+        self,
+        retry_after: float | None = None,
+        message: str = "Authentication service is temporarily busy. Please try again shortly.",
+    ) -> None:
+        super().__init__(message)
+        if retry_after is None:
+            retry_after = AUTH_HASH_RETRY_AFTER_SECONDS
+        self.retry_after = max(1, int(math.ceil(retry_after)))
+        self.message = message
+
+
+class _PasswordHashGate:
+    """Bounded, priority-ordered admission gate for CPU-heavy scrypt work."""
+
+    def __init__(self) -> None:
+        self.active = 0
+        self.waiters: list[tuple[int, int, asyncio.Future[None]]] = []
+        self._sequence = 0
+
+    def reset(self) -> None:
+        self.active = 0
+        self.waiters = []
+        self._sequence = 0
+
+    def _low_priority_limit(self) -> int:
+        return max(1, AUTH_HASH_MAX_QUEUE // 4)
+
+    def _dispatch(self) -> None:
+        while self.active < AUTH_HASH_MAX_CONCURRENCY and self.waiters:
+            _, _, future = heapq.heappop(self.waiters)
+            if future.done():
+                continue
+            self.active += 1
+            future.set_result(None)
+
+    def _remove_waiter(self, future: asyncio.Future[None]) -> None:
+        remaining = [item for item in self.waiters if item[2] is not future]
+        if len(remaining) != len(self.waiters):
+            self.waiters = remaining
+            heapq.heapify(self.waiters)
+
+    async def acquire(self, *, priority: str) -> None:
+        prio = 0 if priority == "login" else 1
+        if self.active < AUTH_HASH_MAX_CONCURRENCY and not self.waiters:
+            self.active += 1
+            return
+        if prio == 1:
+            low_waiting = sum(1 for item in self.waiters if item[0] == 1)
+            if low_waiting >= self._low_priority_limit():
+                raise PasswordHashSaturated()
+        if len(self.waiters) >= AUTH_HASH_MAX_QUEUE:
+            raise PasswordHashSaturated()
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[None] = loop.create_future()
+        self._sequence += 1
+        heapq.heappush(self.waiters, (prio, self._sequence, future))
+        try:
+            await asyncio.wait_for(future, timeout=AUTH_HASH_WAIT_TIMEOUT_SECONDS)
+        except TimeoutError:
+            self._remove_waiter(future)
+            raise PasswordHashSaturated() from None
+        except asyncio.CancelledError:
+            if not future.done():
+                future.cancel()
+            self._remove_waiter(future)
+            raise
+
+    def release(self) -> None:
+        if self.active > 0:
+            self.active -= 1
+        self._dispatch()
+
+
+_password_hash_gate = _PasswordHashGate()
+
+
+def reset_password_hash_gate() -> None:
+    _password_hash_gate.reset()
+
+
+async def _run_password_work(func, *args, priority: str = "login"):
+    await _password_hash_gate.acquire(priority=priority)
+    try:
+        return await asyncio.to_thread(func, *args)
+    finally:
+        _password_hash_gate.release()
+
+
+async def hash_password_async(password: str, *, priority: str = "login") -> str:
+    return await _run_password_work(hash_password, password, priority=priority)
+
+
+async def verify_password_async(
+    password: str, encoded: str, *, priority: str = "login"
+) -> bool:
+    return await _run_password_work(
+        verify_password, password, encoded, priority=priority
+    )
+
+
 def new_session_token() -> str:
     return secrets.token_urlsafe(32)
+
+
+def is_valid_session_token(token: str | None) -> bool:
+    return token is not None and bool(_SESSION_TOKEN_RE.fullmatch(token))
 
 
 def session_token_hash(token: str) -> str:
@@ -251,6 +381,7 @@ def _is_public_path(path: str) -> bool:
         "/api/v1/formats",
         "/api/v1/auth/login",
         "/api/v1/auth/register",
+        "/api/v1/auth/logout",
         "/docs",
         "/redoc",
         "/openapi.json",
@@ -340,8 +471,8 @@ def get_scope_client_ip(scope: Scope) -> str:
                 return peer
             if not _is_trusted_proxy(candidate):
                 return str(ipaddress.ip_address(candidate))
-        if chain:
-            return str(ipaddress.ip_address(chain[0]))
+        # Every hop in the chain is trusted: do not trust the left-most entry
+        # (clients control any prefix they send). Keep the direct peer instead.
         return peer
 
     real_ip = headers.get("x-real-ip")

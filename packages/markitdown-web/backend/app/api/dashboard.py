@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Request, Depends
 
 from ..db.database import get_dashboard_stats
@@ -11,4 +13,4 @@ async def dashboard_stats(
     request: Request,
     principal: AuthContext = Depends(require_permission("dashboard:read")),
 ):
-    return get_dashboard_stats(tenant_id=principal.tenant_id)
+    return await asyncio.to_thread(get_dashboard_stats, tenant_id=principal.tenant_id)
