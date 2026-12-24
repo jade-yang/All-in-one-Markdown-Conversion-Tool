@@ -137,19 +137,21 @@ def test_container_base_images_are_digest_pinned():
         assert all("@sha256:" in line for line in from_lines), dockerfile
 
 
-def test_hsts_is_conditional_and_duplicated_for_static_assets():
+def test_hsts_is_only_added_by_the_outer_proxy_config():
     root = Path(__file__).resolve().parents[4]
-    for relative_path in (
-        "packages/markitdown-web/nginx/nginx.conf",
-        "packages/markitdown-web/frontend/nginx.conf",
-    ):
-        content = (root / relative_path).read_text(encoding="utf-8")
-        assert "map $forwarded_proto $hsts_header" in content
-        assert 'https   "max-age=31536000; includeSubDomains";' in content
-        assert (
-            content.count("add_header Strict-Transport-Security $hsts_header always;")
-            == 2
-        )
+    outer = (root / "packages/markitdown-web/nginx/nginx.conf").read_text(
+        encoding="utf-8"
+    )
+    inner = (root / "packages/markitdown-web/frontend/nginx.conf").read_text(
+        encoding="utf-8"
+    )
+    assert "map $forwarded_proto $hsts_header" in outer
+    assert 'https   "max-age=31536000; includeSubDomains";' in outer
+    assert outer.count("add_header Strict-Transport-Security $hsts_header always;") == 2
+    # The inner frontend nginx must not add HSTS: host OpenResty (or the outer
+    # template) already emits it, and two identical headers were observed.
+    assert "add_header Strict-Transport-Security" not in inner
+    assert "$hsts_header" not in inner
 
 
 def test_proxy_configs_pass_through_client_ip_instead_of_appending_gateway():

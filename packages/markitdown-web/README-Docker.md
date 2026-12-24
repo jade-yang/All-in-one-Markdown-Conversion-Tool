@@ -191,7 +191,7 @@ location ~ ^/api/v1/convert/[^/]+/download$ {
 
 ## 安全响应头 (CSP / Security Headers)
 
-前端 Nginx 容器（`frontend/nginx.conf`）已内置一组安全响应头，覆盖所有响应路径（SPA 路由、静态资源、API 反代、WebSocket）：
+前端 Nginx 容器（`frontend/nginx.conf`）已内置一组安全响应头，覆盖所有响应路径（SPA 路由、静态资源、API 反代、WebSocket）；其中 HSTS 仅由外层反向代理（宿主 OpenResty 或 `packages/markitdown-web/nginx/nginx.conf` 模板）单层返回，前端容器不再重复添加：
 
 | 响应头 | 作用 |
 |--------|------|
@@ -200,7 +200,7 @@ location ~ ^/api/v1/convert/[^/]+/download$ {
 | `X-Content-Type-Options: nosniff` | 禁止 MIME 嗅探 |
 | `Referrer-Policy: strict-origin-when-cross-origin` | 限制 Referer 泄露 |
 | `Permissions-Policy` | 禁用摄像头/麦克风/地理位置/支付等敏感 API |
-| `Strict-Transport-Security` | 仅在 HTTPS 请求（含可信代理转发）下返回 `max-age=31536000; includeSubDomains` |
+| `Strict-Transport-Security` | 仅在 HTTPS 请求（含可信代理转发）下由外层反代返回一次 `max-age=31536000; includeSubDomains`；前端 nginx 不重复添加 |
 
 ### 当前 CSP 策略
 
