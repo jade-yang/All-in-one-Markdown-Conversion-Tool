@@ -28,7 +28,13 @@ from ..services import auth_limiter
 from ..services.auth_limiter import AuthRateLimited
 
 router = APIRouter()
-_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+# ASCII dot-atom local part + hostname labels with an alphabetic TLD.
+# Rejects IP literals (a@[127.0.0.1], x@1.2.3.4), control characters,
+# leading/trailing/consecutive dots, and malformed domain labels.
+_EMAIL_RE = re.compile(
+    r"\A[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+    r"@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\Z"
+)
 
 
 class RegisterRequest(BaseModel):
@@ -49,7 +55,10 @@ class SwitchTenantRequest(BaseModel):
 
 def _normalize_email(value: str) -> str:
     email = value.strip().lower()
-    if not _EMAIL_RE.fullmatch(email):
+    if len(email) > 254 or not _EMAIL_RE.fullmatch(email):
+        raise HTTPException(status_code=422, detail="Invalid email address")
+    local_part, _, _ = email.partition("@")
+    if len(local_part) > 64:
         raise HTTPException(status_code=422, detail="Invalid email address")
     return email
 

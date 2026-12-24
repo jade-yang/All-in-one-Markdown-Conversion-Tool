@@ -37,6 +37,47 @@ def _register(client: TestClient, email: str, tenant_name: str = "Workspace"):
     )
 
 
+@pytest.mark.parametrize(
+    "email",
+    [
+        "a@[127.0.0.1]",
+        "x@1.2.3.4",
+        "a\x01b@example.com",
+        "a\x7fb@example.com",
+        "a..b@example.com",
+        ".a@example.com",
+        "a.@example.com",
+        "a@example..com",
+        "a@-example.com",
+        "a@example-.com",
+        "a@example.com.",
+        "plainaddress",
+        "a b@example.com",
+        "a@example",
+    ],
+)
+def test_register_rejects_malformed_email_addresses(auth_app, email):
+    client = TestClient(auth_app)
+    response = _register(client, email)
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Invalid email address"}
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        "user@example.com",
+        "first.last+tag@sub.example.co.uk",
+        "user_name@example.io",
+    ],
+)
+def test_register_accepts_normal_email_addresses(auth_app, email):
+    client = TestClient(auth_app)
+    response = _register(client, email)
+    assert response.status_code == 201, response.text
+    assert response.json()["user"]["email"] == email.lower()
+
+
 def test_password_hashing_is_salted_and_verifiable():
     first = hash_password("correct-horse-battery")
     second = hash_password("correct-horse-battery")
