@@ -199,42 +199,41 @@ class ConvertService:
         created_by: str,
         client_ip: str = "",
     ):
-        save_task(
-            task_id=task_id,
-            tenant_id=tenant_id,
-            created_by=created_by,
-            client_ip=client_ip,
-            status="processing",
-            filename=original_filename,
-            file_size=file_size,
-            detected_format=file_path.suffix.lower(),
-        )
         started = time.monotonic()
         logger.info("Conversion started task_id=%s source=file", task_id)
-        await ws_manager.send(
-            task_id,
-            "started",
-            {
-                "message": f"开始转换 {original_filename}",
-                "filename": original_filename,
-            },
-        )
-        await ws_manager.send(
-            task_id,
-            "detecting",
-            {
-                "message": f"检测文件类型: {file_path.suffix.lower()}",
-            },
-        )
-        await ws_manager.send(
-            task_id,
-            "converting",
-            {
-                "message": "正在提取文本内容...",
-            },
-        )
-
         try:
+            save_task(
+                task_id=task_id,
+                tenant_id=tenant_id,
+                created_by=created_by,
+                client_ip=client_ip,
+                status="processing",
+                filename=original_filename,
+                file_size=file_size,
+                detected_format=file_path.suffix.lower(),
+            )
+            await ws_manager.send(
+                task_id,
+                "started",
+                {
+                    "message": f"开始转换 {original_filename}",
+                    "filename": original_filename,
+                },
+            )
+            await ws_manager.send(
+                task_id,
+                "detecting",
+                {
+                    "message": f"检测文件类型: {file_path.suffix.lower()}",
+                },
+            )
+            await ws_manager.send(
+                task_id,
+                "converting",
+                {
+                    "message": "正在提取文本内容...",
+                },
+            )
             preview, markdown_length = await self._run_worker(
                 task_id, file_path=file_path
             )
@@ -255,7 +254,7 @@ class ConvertService:
                 duration_ms,
                 markdown_length,
             )
-            await ws_manager.send(
+            await _notify(
                 task_id,
                 "completed",
                 {
@@ -280,7 +279,7 @@ class ConvertService:
                 exc_info=True,
             )
             await _persist_failure(task_id, info, duration_ms=duration_ms)
-            await ws_manager.send(
+            await _notify(
                 task_id,
                 "failed",
                 {
@@ -300,33 +299,32 @@ class ConvertService:
         created_by: str,
         client_ip: str = "",
     ):
-        save_task(
-            task_id=task_id,
-            tenant_id=tenant_id,
-            created_by=created_by,
-            client_ip=client_ip,
-            status="processing",
-            source_url=url,
-        )
         started = time.monotonic()
         logger.info("Conversion started task_id=%s source=url", task_id)
-        await ws_manager.send(
-            task_id,
-            "started",
-            {
-                "message": f"开始获取 {url[:60]}...",
-            },
-        )
-        await ws_manager.send(
-            task_id,
-            "converting",
-            {
-                "message": "正在下载并转换...",
-            },
-        )
-
         download_path: Path | None = None
         try:
+            save_task(
+                task_id=task_id,
+                tenant_id=tenant_id,
+                created_by=created_by,
+                client_ip=client_ip,
+                status="processing",
+                source_url=url,
+            )
+            await ws_manager.send(
+                task_id,
+                "started",
+                {
+                    "message": f"开始获取 {url[:60]}...",
+                },
+            )
+            await ws_manager.send(
+                task_id,
+                "converting",
+                {
+                    "message": "正在下载并转换...",
+                },
+            )
             resource = await asyncio.to_thread(download_url, url)
             download_path = UPLOAD_DIR / f"{task_id}.url{_download_suffix(resource)}"
             await asyncio.to_thread(_write_download, download_path, resource.content)
@@ -360,7 +358,7 @@ class ConvertService:
                 duration_ms,
                 markdown_length,
             )
-            await ws_manager.send(
+            await _notify(
                 task_id,
                 "completed",
                 {
@@ -385,7 +383,7 @@ class ConvertService:
                 exc_info=True,
             )
             await _persist_failure(task_id, info, duration_ms=duration_ms)
-            await ws_manager.send(
+            await _notify(
                 task_id,
                 "failed",
                 {
@@ -416,6 +414,19 @@ async def _persist_failure(
         http_status=info.http_status,
         duration_ms=duration_ms,
     )
+
+
+async def _notify(task_id: str, event: str, data: dict) -> None:
+    """Best-effort WS notification; persistence must not depend on clients."""
+    try:
+        await ws_manager.send(task_id, event, data)
+    except Exception:
+        logger.warning(
+            "WebSocket notification failed task_id=%s event=%s",
+            task_id,
+            event,
+            exc_info=True,
+        )
 
 
 convert_service = ConvertService()

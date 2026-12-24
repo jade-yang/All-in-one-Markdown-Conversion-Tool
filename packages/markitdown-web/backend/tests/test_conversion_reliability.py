@@ -281,6 +281,67 @@ def test_url_failure_is_persisted_with_structured_fields_and_logged(tmp_path, ca
     assert "Traceback" not in event["error"]
 
 
+def test_save_task_failure_marks_task_failed_and_does_not_escape(tmp_path):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    with (
+        patch.object(service_module, "UPLOAD_DIR", uploads),
+        patch.object(
+            service_module, "save_task", side_effect=RuntimeError("db write failed")
+        ),
+        patch.object(service_module, "update_task_result") as update,
+        patch.object(service_module.ws_manager, "send", new_callable=AsyncMock),
+        patch.object(
+            service_module.convert_service,
+            "_run_worker",
+            new_callable=AsyncMock,
+            return_value=("# ok", 4),
+        ),
+    ):
+        asyncio.run(
+            service_module.convert_service.convert_url(
+                "https://example.com/page.html",
+                "task-save-fail",
+                "tenant-1",
+                "user-1",
+            )
+        )
+    assert update.call_args.args[0] == "task-save-fail"
+    assert update.call_args.args[1] == "failed"
+    assert update.call_args.args[4]  # client-safe failure message persisted
+    assert "db write failed" not in update.call_args.args[4]
+
+
+def test_initial_ws_send_failure_still_persists_failed_status(tmp_path):
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    send_mock = AsyncMock(side_effect=RuntimeError("ws down"))
+    with (
+        patch.object(service_module, "UPLOAD_DIR", uploads),
+        patch.object(service_module, "save_task"),
+        patch.object(service_module, "update_task_result") as update,
+        patch.object(service_module.ws_manager, "send", send_mock),
+        patch.object(
+            service_module.convert_service,
+            "_run_worker",
+            new_callable=AsyncMock,
+            return_value=("# ok", 4),
+        ),
+    ):
+        asyncio.run(
+            service_module.convert_service.convert_url(
+                "https://example.com/page.html",
+                "task-ws-fail",
+                "tenant-1",
+                "user-1",
+            )
+        )
+    assert update.call_args.args[0] == "task-ws-fail"
+    assert update.call_args.args[1] == "failed"
+    assert update.call_args.args[4]  # error message persisted
+    assert send_mock.await_count >= 2  # initial failed send + best-effort failed event
+
+
 def test_describe_error_maps_codes_and_hides_internal_messages():
     empty = describe_error(EmptyContentError())
     assert (empty.code, empty.stage, empty.retryable) == (
