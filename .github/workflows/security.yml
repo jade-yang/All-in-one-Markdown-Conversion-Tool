@@ -74,7 +74,7 @@ jobs:
           PY
       - name: Upload Python security artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-python
           path: sbom/
@@ -133,7 +133,7 @@ jobs:
           JS
       - name: Upload frontend security artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-frontend
           path: sbom/
