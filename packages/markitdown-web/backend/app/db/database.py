@@ -34,13 +34,17 @@ def compute_quota_usage(
     conn: sqlite3.Connection,
     tenant_id: str,
     now: _dt.datetime | None = None,
+    *,
+    include_deleted: bool = True,
 ) -> dict:
     """Count quota-occupying conversions for one tenant from the shared table.
 
     Only successful conversions and non-stale in-flight processing rows
     occupy quota. Failed tasks and processing rows older than the stale-task
     grace period (which cleanup is about to fail) are excluded so they cannot
-    lock a tenant out.
+    lock a tenant out. Soft-deleted rows remain counted by default so deleting
+    history cannot reset quota; user-visible dashboard stats pass
+    include_deleted=False instead.
     """
     now = now or _dt.datetime.now(_dt.UTC)
     if now.tzinfo is None:
@@ -52,10 +56,12 @@ def compute_quota_usage(
     grace_hours = max(STALE_TASK_HOURS, CONVERSION_TIMEOUT_SECONDS / 3600.0)
     stale_cutoff = now - _dt.timedelta(hours=grace_hours)
     query_start = min(day_start, five_start)
+    deleted_clause = "" if include_deleted else "AND deleted_at IS NULL "
     rows = conn.execute(
         "SELECT created_at FROM conversions "
         "WHERE tenant_id=? "
         "AND (status='completed' OR (status='processing' AND created_at>=?)) "
+        f"{deleted_clause}"
         "AND created_at>=?",
         (tenant_id, stale_cutoff.isoformat(), query_start.isoformat()),
     ).fetchall()
@@ -122,7 +128,8 @@ def init_db():
             markdown_length INTEGER,
             error_message TEXT,
             created_at TEXT NOT NULL,
-            completed_at TEXT
+            completed_at TEXT,
+            deleted_at TEXT
         )
         """
     )
@@ -145,6 +152,7 @@ def init_db():
         ("http_status", "INTEGER"),
         ("duration_ms", "INTEGER"),
         ("page_title", "TEXT"),
+        ("deleted_at", "TEXT"),
     ):
         if column not in columns:
             conn.execute(f"ALTER TABLE conversions ADD COLUMN {column} {ddl}")
@@ -249,7 +257,7 @@ def update_task_result(
 def get_task(task_id, tenant_id):
     conn = get_db()
     row = conn.execute(
-        "SELECT * FROM conversions WHERE task_id=? AND tenant_id=?",
+        "SELECT * FROM conversions WHERE task_id=? AND tenant_id=? AND deleted_at IS NULL",
         (task_id, tenant_id),
     ).fetchone()
     conn.close()
@@ -265,7 +273,8 @@ def get_task_status(task_id, tenant_id):
         "error_code, error_stage, http_status, duration_ms, page_title"
     )
     row = conn.execute(
-        f"SELECT {columns} FROM conversions WHERE task_id=? AND tenant_id=?",
+        f"SELECT {columns} FROM conversions "
+        "WHERE task_id=? AND tenant_id=? AND deleted_at IS NULL",
         (task_id, tenant_id),
     ).fetchone()
     conn.close()
@@ -282,22 +291,25 @@ def get_history(tenant_id, page=1, limit=20, fmt=None):
     )
     if fmt:
         total = conn.execute(
-            "SELECT COUNT(*) FROM conversions WHERE tenant_id=? AND detected_format=?",
+            "SELECT COUNT(*) FROM conversions "
+            "WHERE tenant_id=? AND detected_format=? AND deleted_at IS NULL",
             (tenant_id, fmt),
         ).fetchone()[0]
         rows = conn.execute(
             f"SELECT {columns} FROM conversions "
-            "WHERE tenant_id=? AND detected_format=? "
+            "WHERE tenant_id=? AND detected_format=? AND deleted_at IS NULL "
             "ORDER BY created_at DESC LIMIT ? OFFSET ?",
             (tenant_id, fmt, limit, offset),
         ).fetchall()
     else:
         total = conn.execute(
-            "SELECT COUNT(*) FROM conversions WHERE tenant_id=?", (tenant_id,)
+            "SELECT COUNT(*) FROM conversions WHERE tenant_id=? AND deleted_at IS NULL",
+            (tenant_id,),
         ).fetchone()[0]
         rows = conn.execute(
             f"SELECT {columns} FROM conversions "
-            "WHERE tenant_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            "WHERE tenant_id=? AND deleted_at IS NULL "
+            "ORDER BY created_at DESC LIMIT ? OFFSET ?",
             (tenant_id, limit, offset),
         ).fetchall()
     conn.close()
@@ -305,9 +317,16 @@ def get_history(tenant_id, page=1, limit=20, fmt=None):
 
 
 def delete_task(task_id, tenant_id) -> bool:
+    """Soft-delete a task so history deletion cannot reset quota usage.
+
+    The row is hidden from all user-visible reads immediately, while
+    delete_expired_tasks still physically removes it after its TTL expires.
+    """
     conn = get_db()
     cursor = conn.execute(
-        "DELETE FROM conversions WHERE task_id=? AND tenant_id=?", (task_id, tenant_id)
+        "UPDATE conversions SET deleted_at=? "
+        "WHERE task_id=? AND tenant_id=? AND deleted_at IS NULL",
+        (_now(), task_id, tenant_id),
     )
     deleted = cursor.rowcount > 0
     conn.commit()
@@ -405,28 +424,34 @@ def get_dashboard_stats(tenant_id):
     conn = get_db()
     now = _dt.datetime.now(_dt.UTC)
     total_all = conn.execute(
-        "SELECT COUNT(*) FROM conversions WHERE tenant_id=?", (tenant_id,)
-    ).fetchone()[0]
-    total_ok = conn.execute(
-        "SELECT COUNT(*) FROM conversions WHERE tenant_id=? AND status='completed'",
+        "SELECT COUNT(*) FROM conversions "
+        "WHERE tenant_id=? AND deleted_at IS NULL",
         (tenant_id,),
     ).fetchone()[0]
-    total_today = compute_quota_usage(conn, tenant_id, now)["used_today"]
+    total_ok = conn.execute(
+        "SELECT COUNT(*) FROM conversions "
+        "WHERE tenant_id=? AND status='completed' AND deleted_at IS NULL",
+        (tenant_id,),
+    ).fetchone()[0]
+    total_today = compute_quota_usage(
+        conn, tenant_id, now, include_deleted=False
+    )["used_today"]
     total_chars = conn.execute(
         "SELECT COALESCE(SUM(markdown_length), 0) FROM conversions "
-        "WHERE tenant_id=? AND status='completed'",
+        "WHERE tenant_id=? AND status='completed' AND deleted_at IS NULL",
         (tenant_id,),
     ).fetchone()[0]
     top = conn.execute(
         "SELECT detected_format, COUNT(*) as cnt FROM conversions "
-        "WHERE tenant_id=? AND detected_format IS NOT NULL "
+        "WHERE tenant_id=? AND detected_format IS NOT NULL AND deleted_at IS NULL "
         "GROUP BY detected_format ORDER BY cnt DESC LIMIT 1",
         (tenant_id,),
     ).fetchone()
     recent = conn.execute(
         "SELECT task_id, filename, source_url, detected_format, markdown_length, "
         "status, created_at, duration_ms "
-        "FROM conversions WHERE tenant_id=? ORDER BY created_at DESC LIMIT 5",
+        "FROM conversions WHERE tenant_id=? AND deleted_at IS NULL "
+        "ORDER BY created_at DESC LIMIT 5",
         (tenant_id,),
     ).fetchall()
     # Build a rolling 24-hour window in UTC. The previous query grouped by
@@ -440,7 +465,7 @@ def get_dashboard_stats(tenant_id):
     window_end = (current_hour + _dt.timedelta(hours=1)).isoformat()
     hourly_rows = conn.execute(
         "SELECT strftime('%Y-%m-%dT%H', created_at) AS bucket, COUNT(*) AS cnt "
-        "FROM conversions WHERE tenant_id=? "
+        "FROM conversions WHERE tenant_id=? AND deleted_at IS NULL "
         "AND julianday(created_at) >= julianday(?) "
         "AND julianday(created_at) < julianday(?) "
         "GROUP BY bucket",
