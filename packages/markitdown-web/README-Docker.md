@@ -67,7 +67,7 @@ open http://localhost:8080
 | `RESULT_TTL_HOURS` | `24` | 转换结果保留小时数 |
 | `CLEANUP_INTERVAL_SECONDS` | `3600` | TTL 清理执行间隔 |
 | `RESULT_SLICE_MAX_CHARS` | `1000000` | 单次内容分片最大字符数 |
-| `CONVERT_SUBMIT_PER_MINUTE` / `CONVERT_SUBMIT_PER_HOUR` | `30` / `120` | 每租户转换提交滑动窗口限速，统计 `/file` 与 `/url` 的所有尝试（含校验失败、必然失败、成功及 429 前尝试），独立于 30/5h 与 90/日配额。前端单批最多 20 个文件且逐个串行提交，因此每分钟默认值保留 30 以覆盖整批并留余量，**不要低于 20**；小时限额 120 同样需覆盖整批。进程内实现，多 worker/多实例需集中式存储 |
+| `CONVERT_SUBMIT_PER_MINUTE` / `CONVERT_SUBMIT_PER_HOUR` | `30` / `120` | 每租户转换提交滑动窗口限速，统计 `/file` 与 `/url` 的所有尝试（含校验失败、必然失败、成功及 429 前尝试），独立于 30/5h 与 90/日配额。前端单批最多 20 个文件且逐个串行提交，因此每分钟默认值保留 30 以覆盖整批并留余量，**不要低于 20**；小时限额 120 同样需覆盖整批。调高分钟或小时提交限速不会放宽 30/5h 与 90/日的成功转换配额。进程内实现，多 worker/多实例需集中式存储 |
 | `CONVERT_SUBMIT_MAX_TRACKED_TENANTS` | `10000` | 进程内提交限速窗口的租户键上限（有界 LRU） |
 | `CORS_ALLOWED_ORIGINS` / `WS_ALLOWED_ORIGINS` | CORS 空 / WS 本地与生产源 | 逗号分隔的精确来源白名单；CORS 默认关闭跨域 |
 | `DOCS_ENABLED` | `false` | 显式开启后才暴露 `/docs`、`/redoc` 和 `/openapi.json` |

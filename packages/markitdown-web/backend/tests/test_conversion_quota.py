@@ -1,5 +1,7 @@
 import datetime as dt
+import re
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -663,16 +665,82 @@ def test_status_db_call_is_offloaded_from_event_loop():
     assert worker_threads and worker_threads[0] != main_thread
 
 
-def test_full_frontend_batch_of_20_files_is_not_submission_limited(quota_app):
-    """A full 20-file batch uploaded serially must never hit the limiter."""
+def _package_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _frontend_batch_cap() -> int:
+    frontend = _package_root() / "frontend/src/components/FileDropZone.tsx"
+    source = frontend.read_text(encoding="utf-8")
+    match = re.search(r"MAX_BATCH_FILES\s*=\s*(\d+)", source)
+    assert match, "MAX_BATCH_FILES constant not found in FileDropZone.tsx"
+    return int(match.group(1))
+
+
+def _submission_limit_defaults() -> dict[str, dict[str, int]]:
+    """Parse every shipped source of truth for the submission defaults."""
+    package = _package_root()
+    root = package.parents[1]
+    config_source = (package / "backend/app/config.py").read_text(encoding="utf-8")
+    env_source = (package / ".env.example").read_text(encoding="utf-8")
+
+    def config_default(name: str) -> int:
+        match = re.search(
+            rf'{name}\s*=\s*_positive_int_env\(\s*"{name}"\s*,\s*(\d+)\s*\)',
+            config_source,
+        )
+        assert match, f"config.py default for {name} not found"
+        return int(match.group(1))
+
+    def env_default(name: str) -> int:
+        match = re.search(rf"^{name}=(\d+)\s*$", env_source, re.MULTILINE)
+        assert match, f".env.example default for {name} not found"
+        return int(match.group(1))
+
+    defaults: dict[str, dict[str, int]] = {}
+    for name in ("CONVERT_SUBMIT_PER_MINUTE", "CONVERT_SUBMIT_PER_HOUR"):
+        compose_values = []
+        for compose_path in (
+            root / "docker-compose.yml",
+            package / "docker-compose.yml",
+        ):
+            compose_source = compose_path.read_text(encoding="utf-8")
+            match = re.search(rf"\$\{{{name}:-(\d+)\}}", compose_source)
+            assert match, f"{compose_path.name} interpolation for {name} not found"
+            compose_values.append(int(match.group(1)))
+        defaults[name] = {
+            "config.py": config_default(name),
+            ".env.example": env_default(name),
+            "root docker-compose.yml": compose_values[0],
+            "package docker-compose.yml": compose_values[1],
+        }
+
+    readme_source = (package / "README-Docker.md").read_text(encoding="utf-8")
+    match = re.search(
+        r"\|\s*`CONVERT_SUBMIT_PER_MINUTE`\s*/\s*`CONVERT_SUBMIT_PER_HOUR`\s*"
+        r"\|\s*`(\d+)`\s*/\s*`(\d+)`\s*\|",
+        readme_source,
+    )
+    assert match, "README-Docker submission-limit table row not found"
+    defaults["CONVERT_SUBMIT_PER_MINUTE"]["README-Docker.md"] = int(match.group(1))
+    defaults["CONVERT_SUBMIT_PER_HOUR"]["README-Docker.md"] = int(match.group(2))
+    return defaults
+
+
+def test_full_frontend_batch_of_20_files_is_not_submission_limited(
+    quota_app, monkeypatch
+):
+    """A full frontend batch uploaded serially must never hit the limiter."""
+    batch_cap = _frontend_batch_cap()
+    # Isolate behavior from process environment; the shipped-default guard is
+    # covered by the file-parsing tests below.
+    monkeypatch.setattr(submission_limiter, "CONVERT_SUBMIT_PER_MINUTE", 30)
+    monkeypatch.setattr(submission_limiter, "CONVERT_SUBMIT_PER_HOUR", 120)
     client = TestClient(quota_app)
     payload = _register(client, "alice@example.com")
     headers = _auth_headers(payload)
-    # No patch of the limiter here: exercise the shipped defaults.
-    assert submission_limiter.CONVERT_SUBMIT_PER_MINUTE >= 20
-    assert submission_limiter.CONVERT_SUBMIT_PER_HOUR >= 20
     with patch.object(convert, "validate_upload_content", return_value=None):
-        for index in range(20):
+        for index in range(batch_cap):
             response = client.post(
                 "/api/v1/convert/file",
                 files={"file": (f"note-{index}.txt", b"hello", "text/plain")},
@@ -680,16 +748,17 @@ def test_full_frontend_batch_of_20_files_is_not_submission_limited(quota_app):
             )
             assert response.status_code == 202, response.text
     limits = client.get("/api/v1/convert/limits", headers=headers).json()
-    assert limits["used_5h"] == 20
+    assert limits["used_5h"] == batch_cap
+
+
+def test_submission_limit_defaults_are_consistent_across_config_and_docs():
+    defaults = _submission_limit_defaults()
+    for name, sources in defaults.items():
+        assert len(set(sources.values())) == 1, (name, sources)
 
 
 def test_submission_limit_defaults_cover_the_frontend_batch_cap():
-    from pathlib import Path
-
-    frontend = (
-        Path(__file__).resolve().parents[2] / "frontend/src/components/FileDropZone.tsx"
-    )
-    source = frontend.read_text(encoding="utf-8")
-    assert "const MAX_BATCH_FILES = 20;" in source
-    assert submission_limiter.CONVERT_SUBMIT_PER_MINUTE >= 20
-    assert submission_limiter.CONVERT_SUBMIT_PER_HOUR >= 20
+    defaults = _submission_limit_defaults()
+    batch_cap = _frontend_batch_cap()
+    assert defaults["CONVERT_SUBMIT_PER_MINUTE"]["config.py"] >= batch_cap
+    assert defaults["CONVERT_SUBMIT_PER_HOUR"]["config.py"] >= batch_cap
