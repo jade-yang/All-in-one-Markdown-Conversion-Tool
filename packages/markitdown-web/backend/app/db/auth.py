@@ -244,6 +244,33 @@ def switch_session_tenant(token_hash: str, tenant_id: str) -> bool:
         conn.close()
 
 
+def get_session_user_id(token_hash: str) -> str | None:
+    """Resolve the account that owns a session token hash, if any."""
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT user_id FROM sessions WHERE token_hash=?", (token_hash,)
+        ).fetchone()
+        return row["user_id"] if row else None
+    finally:
+        conn.close()
+
+
+def delete_user_sessions(user_id: str) -> int:
+    """Revoke every session for an account across all devices and tenants.
+
+    Reuse this helper for any future password change or reset endpoint so
+    credential rotation invalidates previously issued sessions.
+    """
+    conn = get_db()
+    try:
+        cursor = conn.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+        conn.commit()
+        return max(cursor.rowcount, 0)
+    finally:
+        conn.close()
+
+
 def delete_session(token_hash: str) -> None:
     conn = get_db()
     try:

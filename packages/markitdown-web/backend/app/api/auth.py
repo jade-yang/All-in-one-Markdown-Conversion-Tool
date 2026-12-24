@@ -159,6 +159,11 @@ async def switch_tenant(body: SwitchTenantRequest, request: Request):
 async def logout(response: Response, request: Request):
     token = request_session_token(request)
     if token is not None:
-        auth_db.delete_session(session_token_hash(token))
+        token_hash = session_token_hash(token)
+        user_id = auth_db.get_session_user_id(token_hash)
+        if user_id is not None:
+            # End the account's entire session family, not just the token that
+            # happened to call logout (shared devices, leaked bearer tokens).
+            auth_db.delete_user_sessions(user_id)
     clear_session_cookie(response)
     return {"ok": True}

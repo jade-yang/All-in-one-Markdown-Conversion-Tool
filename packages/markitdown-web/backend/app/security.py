@@ -251,6 +251,7 @@ def _is_public_path(path: str) -> bool:
         "/api/v1/formats",
         "/api/v1/auth/login",
         "/api/v1/auth/register",
+        "/api/v1/auth/logout",
         "/docs",
         "/redoc",
         "/openapi.json",

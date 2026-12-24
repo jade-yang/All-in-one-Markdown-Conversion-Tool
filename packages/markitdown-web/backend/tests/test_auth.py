@@ -106,6 +106,99 @@ def test_tenant_header_cannot_cross_membership_boundary(auth_app):
     )
 
 
+def test_logout_revokes_all_sessions_for_the_account_only(auth_app):
+    first = TestClient(auth_app)
+    second = TestClient(auth_app)
+    other = TestClient(auth_app)
+    first_payload = _register(first, "alice@example.com").json()
+    second_payload = (
+        second.post(
+            "/api/v1/auth/login",
+            json={
+                "email": "alice@example.com",
+                "password": "correct-horse-battery",
+            },
+        )
+    ).json()
+    _register(other, "bob@example.com")
+    assert first_payload["access_token"] != second_payload["access_token"]
+
+    logout = second.post("/api/v1/auth/logout")
+    assert logout.status_code == 200
+    assert logout.json() == {"ok": True}
+    # Both alice sessions are gone; bob is untouched.
+    assert first.get("/api/v1/protected").status_code == 401
+    assert second.get("/api/v1/protected").status_code == 401
+    assert other.get("/api/v1/protected").status_code == 200
+    # Re-authentication after account-wide logout still works.
+    assert (
+        first.post(
+            "/api/v1/auth/login",
+            json={"email": "alice@example.com", "password": "correct-horse-battery"},
+        ).status_code
+        == 200
+    )
+    assert first.get("/api/v1/protected").status_code == 200
+
+
+def test_logout_is_idempotent_without_or_with_invalid_token(auth_app):
+    anonymous = TestClient(auth_app)
+    no_token = anonymous.post("/api/v1/auth/logout")
+    assert no_token.status_code == 200
+    assert no_token.json() == {"ok": True}
+    set_cookie = no_token.headers.get("set-cookie", "").lower()
+    assert "markitdown_session=" in set_cookie
+    assert "max-age=0" in set_cookie
+    assert "path=/" in set_cookie
+    assert "httponly" in set_cookie
+    assert "samesite=lax" in set_cookie
+
+    invalid = anonymous.post(
+        "/api/v1/auth/logout", headers={"Authorization": "Bearer " + "a" * 43}
+    )
+    assert invalid.status_code == 200
+    assert invalid.json() == {"ok": True}
+
+
+def test_logout_revoked_token_is_idempotent_and_clears_cookie(auth_app):
+    client = TestClient(auth_app)
+    token = _register(client, "alice@example.com").json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    first = client.post("/api/v1/auth/logout", headers=headers)
+    assert first.status_code == 200
+    assert "max-age=0" in first.headers.get("set-cookie", "").lower()
+    second = client.post("/api/v1/auth/logout", headers=headers)
+    assert second.status_code == 200
+    assert second.json() == {"ok": True}
+    assert "max-age=0" in second.headers.get("set-cookie", "").lower()
+    assert client.get("/api/v1/protected", headers=headers).status_code == 401
+
+
+def test_delete_user_sessions_removes_every_session_row(auth_app):
+    client = TestClient(auth_app)
+    payload = _register(client, "alice@example.com").json()
+    for _ in range(2):
+        assert (
+            client.post(
+                "/api/v1/auth/login",
+                json={
+                    "email": "alice@example.com",
+                    "password": "correct-horse-battery",
+                },
+            ).status_code
+            == 200
+        )
+    conn = db.get_db()
+    user_id = conn.execute("SELECT user_id FROM sessions LIMIT 1").fetchone()[0]
+    assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 3
+    conn.close()
+    assert user_id == payload["user"]["id"]
+    assert auth_db.delete_user_sessions(user_id) == 3
+    conn = db.get_db()
+    assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+    conn.close()
+
+
 def test_expired_sessions_are_removed(auth_app):
     client = TestClient(auth_app)
     _register(client, "alice@example.com")
