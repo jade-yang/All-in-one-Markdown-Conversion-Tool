@@ -108,6 +108,23 @@ def _row(task_id: str):
         conn.close()
 
 
+def _submit_file_task(client: TestClient, headers: dict) -> str:
+    with patch.object(convert, "validate_upload_content", return_value=None):
+        response = client.post(
+            "/api/v1/convert/file",
+            files={"file": ("note.txt", b"hello", "text/plain")},
+            headers=headers,
+        )
+    assert response.status_code == 202, response.text
+    return response.json()["task_id"]
+
+
+def _limits(client: TestClient, headers: dict) -> dict:
+    response = client.get("/api/v1/convert/limits", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def test_deleting_history_does_not_reset_quota_and_still_returns_429(soft_delete_app):
     app, _ = soft_delete_app
     client = TestClient(app)
@@ -201,6 +218,123 @@ def test_deleting_processing_task_keeps_it_counted_until_failed(soft_delete_app)
             headers=headers,
         )
         assert retry.status_code == 202
+
+
+def test_deleting_processing_file_task_keeps_source_and_quota(soft_delete_app):
+    app, _ = soft_delete_app
+    client = TestClient(app)
+    payload = _register(client, "processing-file@example.com")
+    headers = _auth_headers(payload)
+    with patch.object(rate_limiter, "_now", return_value=NOW):
+        task_id = _submit_file_task(client, headers)
+        source = convert.UPLOAD_DIR / f"{task_id}.txt"
+        assert source.exists()
+        before = _limits(client, headers)
+        assert before["used_5h"] == 1
+        assert before["used_today"] == 1
+
+        deleted = client.delete(f"/api/v1/history/{task_id}", headers=headers)
+        assert deleted.status_code == 200, deleted.text
+
+        after = _limits(client, headers)
+        assert after["used_5h"] == 1
+        assert after["used_today"] == 1
+        assert source.exists()
+        assert _row(task_id)["deleted_at"] is not None
+        history = client.get("/api/v1/history", headers=headers).json()
+        assert history["total"] == 0
+        assert history["items"] == []
+        detail = client.get(f"/api/v1/convert/{task_id}", headers=headers)
+        assert detail.status_code == 404
+
+
+def test_completed_after_processing_delete_still_counts_in_quota(soft_delete_app):
+    app, _ = soft_delete_app
+    client = TestClient(app)
+    payload = _register(client, "processing-complete@example.com")
+    headers = _auth_headers(payload)
+    with patch.object(rate_limiter, "_now", return_value=NOW):
+        task_id = _submit_file_task(client, headers)
+        source = convert.UPLOAD_DIR / f"{task_id}.txt"
+        deleted = client.delete(f"/api/v1/history/{task_id}", headers=headers)
+        assert deleted.status_code == 200, deleted.text
+        assert source.exists()
+
+        # The worker can now finish conversion on the retained source file.
+        db.update_task_result(task_id, "completed", "# hi", 4)
+        row = _row(task_id)
+        assert row["status"] == "completed"
+        assert row["deleted_at"] is not None
+        after = _limits(client, headers)
+        assert after["used_5h"] == 1
+        assert after["used_today"] == 1
+        assert client.get("/api/v1/history", headers=headers).json()["total"] == 0
+
+
+def test_deleting_completed_task_removes_artifacts_without_quota_change(
+    soft_delete_app,
+):
+    app, results = soft_delete_app
+    client = TestClient(app)
+    payload = _register(client, "completed-delete@example.com")
+    headers = _auth_headers(payload)
+    with patch.object(rate_limiter, "_now", return_value=NOW):
+        task_id = _submit_file_task(client, headers)
+        db.update_task_result(task_id, "completed", "# hi", 4)
+        source = convert.UPLOAD_DIR / f"{task_id}.txt"
+        result_file = results / f"{task_id}.md"
+        result_file.write_text("# hi", encoding="utf-8")
+        assert source.exists()
+        assert result_file.exists()
+        before = _limits(client, headers)
+        assert before["used_5h"] == 1
+        assert before["used_today"] == 1
+
+        deleted = client.delete(f"/api/v1/history/{task_id}", headers=headers)
+        assert deleted.status_code == 200, deleted.text
+
+        after = _limits(client, headers)
+        assert after["used_5h"] == 1
+        assert after["used_today"] == 1
+        assert not source.exists()
+        assert not result_file.exists()
+        assert _row(task_id)["deleted_at"] is not None
+
+
+@pytest.mark.parametrize("status", ["processing", "completed", "failed"])
+def test_delete_never_decreases_quota_for_any_status(soft_delete_app, status):
+    app, _ = soft_delete_app
+    client = TestClient(app)
+    payload = _register(client, f"{status}-delete@example.com")
+    tenant_id = payload["active_tenant"]["id"]
+    headers = _auth_headers(payload)
+    _insert_completed("quota-baseline", tenant_id, created_at=NOW)
+    with patch.object(rate_limiter, "_now", return_value=NOW):
+        task_id = _submit_file_task(client, headers)
+        if status == "completed":
+            db.update_task_result(task_id, "completed", "# hi", 4)
+        elif status == "failed":
+            db.update_task_result(task_id, "failed", "", 0, error_message="失败")
+        source = convert.UPLOAD_DIR / f"{task_id}.txt"
+        assert source.exists()
+
+        before = _limits(client, headers)
+        assert before["used_5h"] >= 1
+        assert before["used_today"] >= 1
+        deleted = client.delete(f"/api/v1/history/{task_id}", headers=headers)
+        assert deleted.status_code == 200, deleted.text
+        after = _limits(client, headers)
+        assert after["used_5h"] == before["used_5h"]
+        assert after["used_today"] == before["used_today"]
+
+        assert source.exists() == (status == "processing")
+        assert _row(task_id)["deleted_at"] is not None
+        history = client.get("/api/v1/history", headers=headers).json()
+        assert history["total"] == 1
+        assert (
+            client.get(f"/api/v1/convert/{task_id}", headers=headers).status_code
+            == 404
+        )
 
 
 def test_soft_deleted_task_is_hidden_from_reads_and_get_download_404(soft_delete_app):

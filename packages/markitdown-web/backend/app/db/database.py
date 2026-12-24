@@ -316,22 +316,42 @@ def get_history(tenant_id, page=1, limit=20, fmt=None):
     return [dict(r) for r in rows], total
 
 
-def delete_task(task_id, tenant_id) -> bool:
-    """Soft-delete a task so history deletion cannot reset quota usage.
+def soft_delete_task(task_id, tenant_id) -> str | None:
+    """Soft-delete a task and return its pre-delete status, or None.
 
     The row is hidden from all user-visible reads immediately, while
     delete_expired_tasks still physically removes it after its TTL expires.
+    Reading the status in the same transaction lets callers decide whether
+    task artifacts are safe to remove (only terminal tasks).
     """
     conn = get_db()
-    cursor = conn.execute(
-        "UPDATE conversions SET deleted_at=? "
-        "WHERE task_id=? AND tenant_id=? AND deleted_at IS NULL",
-        (_now(), task_id, tenant_id),
-    )
-    deleted = cursor.rowcount > 0
-    conn.commit()
-    conn.close()
-    return deleted
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status FROM conversions "
+            "WHERE task_id=? AND tenant_id=? AND deleted_at IS NULL",
+            (task_id, tenant_id),
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return None
+        conn.execute(
+            "UPDATE conversions SET deleted_at=? "
+            "WHERE task_id=? AND tenant_id=? AND deleted_at IS NULL",
+            (_now(), task_id, tenant_id),
+        )
+        conn.commit()
+        return row["status"]
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def delete_task(task_id, tenant_id) -> bool:
+    """Soft-delete a task so history deletion cannot reset quota usage."""
+    return soft_delete_task(task_id, tenant_id) is not None
 
 
 def delete_expired_tasks(cutoff_iso: str) -> list[str]:
