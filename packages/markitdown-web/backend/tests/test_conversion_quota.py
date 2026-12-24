@@ -179,10 +179,7 @@ def test_five_hour_limit_reset_time_is_reported(tmp_path, monkeypatch):
         "tenant-1", task_id="next", created_by="user-1", now=now
     )
     assert allowed is False
-    assert reason == (
-        "已超过当前账号 5 小时转换上限（30 个文件），"
-        "请在 2026-12-24T13:00:00Z 后重试"
-    )
+    assert reason == ("已超过当前账号 5 小时转换上限（30 个文件），" "请在 2026-12-24T13:00:00Z 后重试")
     limits = rate_limiter.get_tenant_limits("tenant-1", now=now)
     assert limits["used_5h"] == 30
     assert limits["five_hour_limit"] == 30
@@ -204,10 +201,7 @@ def test_daily_limit_reset_time_is_reported(tmp_path, monkeypatch):
         "tenant-1", task_id="next", created_by="user-1", now=now
     )
     assert allowed is False
-    assert reason == (
-        "已超过当前账号每日转换上限（90 个文件），"
-        "请在 2026-12-25T00:00:00Z 后重试"
-    )
+    assert reason == ("已超过当前账号每日转换上限（90 个文件），" "请在 2026-12-25T00:00:00Z 后重试")
     limits = rate_limiter.get_tenant_limits("tenant-1", now=now)
     assert limits["used_today"] == 90
     assert limits["used_5h"] == 0
@@ -218,8 +212,12 @@ def test_failed_and_stale_processing_tasks_do_not_consume_quota(tmp_path, monkey
     monkeypatch.setattr(db, "DATABASE_PATH", tmp_path / "db" / "test.db")
     db.init_db()
     now = NOW
-    _insert_conversion("ok", "tenant-1", status="completed", created_at=now - dt.timedelta(minutes=30))
-    _insert_conversion("failed", "tenant-1", status="failed", created_at=now - dt.timedelta(minutes=20))
+    _insert_conversion(
+        "ok", "tenant-1", status="completed", created_at=now - dt.timedelta(minutes=30)
+    )
+    _insert_conversion(
+        "failed", "tenant-1", status="failed", created_at=now - dt.timedelta(minutes=20)
+    )
     _insert_conversion(
         "stuck",
         "tenant-1",
@@ -296,9 +294,7 @@ def test_limits_requires_auth_and_returns_tenant_fields(quota_app):
 
     client = TestClient(quota_app)
     payload = _register(client, "alice@example.com")
-    response = client.get(
-        "/api/v1/convert/limits", headers=_auth_headers(payload)
-    )
+    response = client.get("/api/v1/convert/limits", headers=_auth_headers(payload))
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {
@@ -549,9 +545,9 @@ def test_submission_limiter_minute_and_hour_windows_and_bounded_lru():
         submission_limiter.consume_submission("tenant-1", now=160.0)
 
     submission_limiter.reset_submission_limits()
-    with patch.object(submission_limiter, "CONVERT_SUBMIT_PER_MINUTE", 1000), patch.object(
-        submission_limiter, "CONVERT_SUBMIT_PER_HOUR", 2
-    ):
+    with patch.object(
+        submission_limiter, "CONVERT_SUBMIT_PER_MINUTE", 1000
+    ), patch.object(submission_limiter, "CONVERT_SUBMIT_PER_HOUR", 2):
         submission_limiter.consume_submission("tenant-2", now=200.0)
         submission_limiter.consume_submission("tenant-2", now=201.0)
         with pytest.raises(submission_limiter.SubmissionRateLimited) as exc:

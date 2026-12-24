@@ -130,7 +130,9 @@ def test_websocket_endpoint_connects_with_corrected_client_ip(monkeypatch):
         "state": {"auth": principal},
     }
     ws.receive_text = AsyncMock(side_effect=WebSocketDisconnect())
-    with patch("app.main.get_task_status", return_value={"status": "processing"}), patch(
+    with patch(
+        "app.main.get_task_status", return_value={"status": "processing"}
+    ), patch(
         "app.main.ws_manager.connect", new_callable=AsyncMock, return_value=True
     ) as connect:
         asyncio.run(websocket_endpoint(ws, "task-1"))

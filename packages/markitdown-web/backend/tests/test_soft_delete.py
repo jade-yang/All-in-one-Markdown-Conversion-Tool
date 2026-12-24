@@ -139,9 +139,7 @@ def test_deleting_history_does_not_reset_quota_and_still_returns_429(soft_delete
         )
 
     for index in range(30):
-        response = client.delete(
-            f"/api/v1/history/quota-task-{index}", headers=headers
-        )
+        response = client.delete(f"/api/v1/history/quota-task-{index}", headers=headers)
         assert response.status_code == 200, response.text
         assert response.json() == {"ok": True}
 
@@ -167,8 +165,7 @@ def test_deleting_history_does_not_reset_quota_and_still_returns_429(soft_delete
         )
     assert blocked.status_code == 429
     assert blocked.json()["detail"] == (
-        "已超过当前账号 5 小时转换上限（30 个文件），"
-        "请在 2026-12-24T16:58:00Z 后重试"
+        "已超过当前账号 5 小时转换上限（30 个文件），" "请在 2026-12-24T16:58:00Z 后重试"
     )
 
 
@@ -209,8 +206,7 @@ def test_deleting_processing_task_keeps_it_counted_until_failed(soft_delete_app)
         conn.commit()
         conn.close()
         assert (
-            client.get("/api/v1/convert/limits", headers=headers).json()["used_5h"]
-            == 0
+            client.get("/api/v1/convert/limits", headers=headers).json()["used_5h"] == 0
         )
         retry = client.post(
             "/api/v1/convert/url",
@@ -332,8 +328,7 @@ def test_delete_never_decreases_quota_for_any_status(soft_delete_app, status):
         history = client.get("/api/v1/history", headers=headers).json()
         assert history["total"] == 1
         assert (
-            client.get(f"/api/v1/convert/{task_id}", headers=headers).status_code
-            == 404
+            client.get(f"/api/v1/convert/{task_id}", headers=headers).status_code == 404
         )
 
 
@@ -372,7 +367,9 @@ def test_soft_deleted_task_is_hidden_from_reads_and_get_download_404(soft_delete
         client.get("/api/v1/convert/soft-task/content", headers=headers).status_code
         == 404
     )
-    assert client.delete("/api/v1/history/soft-task", headers=headers).status_code == 404
+    assert (
+        client.delete("/api/v1/history/soft-task", headers=headers).status_code == 404
+    )
 
     history = client.get("/api/v1/history", headers=headers).json()
     assert history["total"] == 0
@@ -414,10 +411,14 @@ def test_soft_delete_keeps_tenant_isolation(soft_delete_app):
         == 404
     )
     assert (
-        alice_client.delete("/api/v1/history/alice-task", headers=alice_headers).status_code
+        alice_client.delete(
+            "/api/v1/history/alice-task", headers=alice_headers
+        ).status_code
         == 200
     )
-    assert alice_client.get("/api/v1/history", headers=alice_headers).json()["total"] == 0
+    assert (
+        alice_client.get("/api/v1/history", headers=alice_headers).json()["total"] == 0
+    )
     assert bob_client.get("/api/v1/history", headers=bob_headers).json()["total"] == 1
     assert (
         bob_client.get("/api/v1/convert/bob-task", headers=bob_headers).status_code
@@ -437,10 +438,14 @@ def test_soft_delete_keeps_tenant_isolation(soft_delete_app):
     assert _row("bob-task")["deleted_at"] is None
 
 
-def test_ttl_cleanup_physically_deletes_expired_soft_deleted_rows(tmp_path, monkeypatch):
+def test_ttl_cleanup_physically_deletes_expired_soft_deleted_rows(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(db, "DATABASE_PATH", tmp_path / "db" / "test.db")
     db.init_db()
-    db.save_task("expired-soft", "tenant-1", "user-1", "ip", "completed", filename="a.txt")
+    db.save_task(
+        "expired-soft", "tenant-1", "user-1", "ip", "completed", filename="a.txt"
+    )
     assert db.delete_task("expired-soft", "tenant-1") is True
     conn = db.get_db()
     conn.execute(
@@ -458,7 +463,9 @@ def test_ttl_cleanup_physically_deletes_expired_soft_deleted_rows(tmp_path, monk
 def test_save_task_upsert_does_not_reset_deleted_at(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DATABASE_PATH", tmp_path / "db" / "test.db")
     db.init_db()
-    db.save_task("upsert-soft", "tenant-1", "user-1", "ip", "completed", filename="a.txt")
+    db.save_task(
+        "upsert-soft", "tenant-1", "user-1", "ip", "completed", filename="a.txt"
+    )
     assert db.delete_task("upsert-soft", "tenant-1") is True
     first_deleted_at = _row("upsert-soft")["deleted_at"]
     assert first_deleted_at is not None
@@ -514,5 +521,7 @@ def test_init_db_migrates_legacy_table_with_deleted_at_column(tmp_path, monkeypa
 
     assert "deleted_at" in columns
     assert legacy_row["deleted_at"] is None
-    assert db.get_task_status("legacy-visible", "tenant-1")["task_id"] == "legacy-visible"
+    assert (
+        db.get_task_status("legacy-visible", "tenant-1")["task_id"] == "legacy-visible"
+    )
     assert db.get_history("tenant-1")[1] == 1

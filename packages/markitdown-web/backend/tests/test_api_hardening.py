@@ -204,10 +204,10 @@ def test_compose_configs_publish_outer_port_on_loopback_only():
         assert "RATE_LOG_" not in content
         assert "CONVERT_SUBMIT_PER_MINUTE=${CONVERT_SUBMIT_PER_MINUTE:-30}" in content
         assert "CONVERT_SUBMIT_PER_HOUR" in content
-    package_compose = (
-        root / "packages/markitdown-web/docker-compose.yml"
-    ).read_text(encoding="utf-8")
-    assert "- \"8080:80\"" not in package_compose
+    package_compose = (root / "packages/markitdown-web/docker-compose.yml").read_text(
+        encoding="utf-8"
+    )
+    assert '- "8080:80"' not in package_compose
     assert "- 8080:80" not in package_compose
 
 

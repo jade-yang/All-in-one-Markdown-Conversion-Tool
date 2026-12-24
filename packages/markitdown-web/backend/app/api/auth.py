@@ -239,9 +239,7 @@ async def logout(response: Response, request: Request):
         if user_id is not None:
             # End the account's entire session family, not just the token that
             # happened to call logout (shared devices, leaked bearer tokens).
-            session_ids = await asyncio.to_thread(
-                auth_db.get_user_session_ids, user_id
-            )
+            session_ids = await asyncio.to_thread(auth_db.get_user_session_ids, user_id)
             await asyncio.to_thread(auth_db.delete_user_sessions, user_id)
             await ws_manager.close_sessions(session_ids)
     clear_session_cookie(response)

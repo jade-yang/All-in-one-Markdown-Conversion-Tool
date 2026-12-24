@@ -52,17 +52,13 @@ def _reset_times(usage: dict) -> tuple[_dt.datetime, _dt.datetime]:
 
 def _daily_exceeded_message(usage: dict) -> str:
     daily_reset, _ = _reset_times(usage)
-    return (
-        f"已超过当前账号每日转换上限（{DAILY_LIMIT} 个文件），"
-        f"请在 {_format_utc(daily_reset)} 后重试"
-    )
+    return f"已超过当前账号每日转换上限（{DAILY_LIMIT} 个文件），" f"请在 {_format_utc(daily_reset)} 后重试"
 
 
 def _five_hour_exceeded_message(usage: dict) -> str:
     _, five_reset = _reset_times(usage)
     return (
-        f"已超过当前账号 5 小时转换上限（{FIVE_HOUR_LIMIT} 个文件），"
-        f"请在 {_format_utc(five_reset)} 后重试"
+        f"已超过当前账号 5 小时转换上限（{FIVE_HOUR_LIMIT} 个文件），" f"请在 {_format_utc(five_reset)} 后重试"
     )
 
 
@@ -148,9 +144,7 @@ def reserve_conversion(
         conn.close()
 
 
-def get_tenant_limits(
-    tenant_id: str, now: _dt.datetime | None = None
-) -> dict:
+def get_tenant_limits(tenant_id: str, now: _dt.datetime | None = None) -> dict:
     """Return current tenant quota usage and the next reset instants."""
     current = now or _now()
     conn = db.get_db()

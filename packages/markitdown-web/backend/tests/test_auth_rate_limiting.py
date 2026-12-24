@@ -139,7 +139,9 @@ def test_concurrent_failure_burst_cannot_bypass_failure_budget(clock):
         results = list(pool.map(attempt, range(10)))
     admitted = [item for item in results if isinstance(item, LoginAttempt)]
     assert len(admitted) == auth_limiter.AUTH_MAX_FAILED_LOGINS
-    assert all(isinstance(item, AuthRateLimited) for item in results if item not in admitted)
+    assert all(
+        isinstance(item, AuthRateLimited) for item in results if item not in admitted
+    )
 
     retry_values = [auth_limiter.record_login_failure(item) for item in admitted]
     assert retry_values[-1] == 60

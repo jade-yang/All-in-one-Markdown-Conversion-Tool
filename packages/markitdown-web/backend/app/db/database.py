@@ -444,8 +444,7 @@ def get_dashboard_stats(tenant_id):
     conn = get_db()
     now = _dt.datetime.now(_dt.UTC)
     total_all = conn.execute(
-        "SELECT COUNT(*) FROM conversions "
-        "WHERE tenant_id=? AND deleted_at IS NULL",
+        "SELECT COUNT(*) FROM conversions " "WHERE tenant_id=? AND deleted_at IS NULL",
         (tenant_id,),
     ).fetchone()[0]
     total_ok = conn.execute(
@@ -453,9 +452,9 @@ def get_dashboard_stats(tenant_id):
         "WHERE tenant_id=? AND status='completed' AND deleted_at IS NULL",
         (tenant_id,),
     ).fetchone()[0]
-    total_today = compute_quota_usage(
-        conn, tenant_id, now, include_deleted=False
-    )["used_today"]
+    total_today = compute_quota_usage(conn, tenant_id, now, include_deleted=False)[
+        "used_today"
+    ]
     total_chars = conn.execute(
         "SELECT COALESCE(SUM(markdown_length), 0) FROM conversions "
         "WHERE tenant_id=? AND status='completed' AND deleted_at IS NULL",
