@@ -256,6 +256,18 @@ def get_session_user_id(token_hash: str) -> str | None:
         conn.close()
 
 
+def get_user_session_ids(user_id: str) -> list[str]:
+    """Return all token hashes for an account (used to close live WS)."""
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT token_hash FROM sessions WHERE user_id=?", (user_id,)
+        ).fetchall()
+        return [row["token_hash"] for row in rows]
+    finally:
+        conn.close()
+
+
 def delete_user_sessions(user_id: str) -> int:
     """Revoke every session for an account across all devices and tenants.
 

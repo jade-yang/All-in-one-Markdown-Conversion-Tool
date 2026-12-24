@@ -297,6 +297,10 @@ def new_session_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def is_valid_session_token(token: str | None) -> bool:
+    return token is not None and bool(_SESSION_TOKEN_RE.fullmatch(token))
+
+
 def session_token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 

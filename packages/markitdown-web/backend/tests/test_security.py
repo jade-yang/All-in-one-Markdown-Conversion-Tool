@@ -135,7 +135,11 @@ def test_websocket_endpoint_connects_with_corrected_client_ip(monkeypatch):
     ) as connect:
         asyncio.run(websocket_endpoint(ws, "task-1"))
     connect.assert_awaited_once_with(
-        "task-1", ws, owner_id="tenant-1", client_ip="203.0.113.5"
+        "task-1",
+        ws,
+        owner_id="tenant-1",
+        client_ip="203.0.113.5",
+        session_id="hash",
     )
 
 

@@ -111,7 +111,11 @@ async def websocket_endpoint(ws: WebSocket, task_id: str):
 
     client_ip = get_scope_client_ip(ws.scope)
     connected = await ws_manager.connect(
-        task_id, ws, owner_id=auth.tenant_id, client_ip=client_ip
+        task_id,
+        ws,
+        owner_id=auth.tenant_id,
+        client_ip=client_ip,
+        session_id=auth.session_id,
     )
     if not connected:
         await ws.close(code=1013)

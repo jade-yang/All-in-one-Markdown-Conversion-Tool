@@ -1,13 +1,19 @@
+import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+from starlette.requests import Request
+from starlette.responses import Response
 
+from app.api import auth as auth_api
 from app.api.auth import router as auth_router
 from app.db import auth as auth_db
 from app.db import database as db
 from app.security import AuthMiddleware, hash_password, require_auth, verify_password
+from app.ws.manager import WSManager
 
 
 @pytest.fixture
@@ -249,3 +255,120 @@ def test_expired_sessions_are_removed(auth_app):
     conn.close()
     assert auth_db.delete_expired_sessions() == 1
     assert client.get("/api/v1/protected").status_code == 401
+
+
+@pytest.mark.parametrize(
+    "token_header",
+    [
+        b"Bearer \xe9",
+        b"Bearer \xe4\xb8\xad",
+        b"Bearer " + b"a" * 1000,
+        b"Bearer " + b"a" * 42 + b"!",
+        b"Bearer " + b"a" * 42 + b".",
+        b"Bearer   " + b"a" * 43,
+    ],
+)
+def test_logout_rejects_malformed_tokens_idempotently(auth_app, token_header):
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/v1/auth/logout",
+            "raw_path": b"/api/v1/auth/logout",
+            "query_string": b"",
+            "headers": [(b"authorization", token_header)],
+            "client": ("127.0.0.1", 1234),
+            "server": ("testserver", 80),
+            "scheme": "http",
+        }
+    )
+    response = Response()
+    result = asyncio.run(auth_api.logout(response, request))
+    assert result == {"ok": True}
+    assert response.status_code == 200
+    assert "max-age=0" in response.headers["set-cookie"].lower()
+    assert "markitdown_session=" in response.headers["set-cookie"].lower()
+
+
+def test_logout_closes_live_websockets_for_all_account_sessions(auth_app):
+    first = TestClient(auth_app)
+    second = TestClient(auth_app)
+    payload = _register(first, "alice@example.com").json()
+    assert (
+        second.post(
+            "/api/v1/auth/login",
+            json={
+                "email": "alice@example.com",
+                "password": "correct-horse-battery",
+            },
+        ).status_code
+        == 200
+    )
+    conn = db.get_db()
+    session_ids = {
+        row["token_hash"] for row in conn.execute("SELECT token_hash FROM sessions")
+    }
+    conn.close()
+    assert len(session_ids) == 2
+
+    with patch.object(
+        auth_api.ws_manager, "close_sessions", new_callable=AsyncMock
+    ) as close:
+        response = second.post(
+            "/api/v1/auth/logout",
+            headers={"Authorization": f"Bearer {payload['access_token']}"},
+        )
+    assert response.status_code == 200
+    close.assert_awaited_once()
+    assert set(close.await_args.args[0]) == session_ids
+    conn = db.get_db()
+    assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+    conn.close()
+
+
+def test_login_accepts_legacy_malformed_email_while_register_rejects(auth_app):
+    client = TestClient(auth_app)
+    legacy_email = ".a@example.com"
+    assert _register(client, legacy_email).status_code == 422
+
+    auth_db.create_user_with_tenant(
+        email=legacy_email,
+        display_name="Legacy",
+        password_hash=hash_password("correct-horse-battery"),
+        tenant_name="Legacy Workspace",
+    )
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": legacy_email, "password": "correct-horse-battery"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["user"]["email"] == legacy_email
+
+    missing = client.post(
+        "/api/v1/auth/login",
+        json={"email": "a..b@example.com", "password": "wrong-password"},
+    )
+    assert missing.status_code == 401
+
+
+def test_ws_manager_close_sessions_closes_only_matching_sockets():
+    manager = WSManager()
+    ws_one = AsyncMock()
+    ws_two = AsyncMock()
+    asyncio.run(
+        manager.connect(
+            "task-1", ws_one, owner_id="tenant-1", client_ip="1.1.1.1", session_id="s1"
+        )
+    )
+    asyncio.run(
+        manager.connect(
+            "task-2", ws_two, owner_id="tenant-1", client_ip="1.1.1.1", session_id="s2"
+        )
+    )
+    asyncio.run(manager.close_sessions(["s1"]))
+    ws_one.close.assert_awaited_once()
+    ws_two.close.assert_not_awaited()
+    assert "task-1" not in manager.connections
+    assert "task-2" in manager.connections
+    assert manager._owner_counts["tenant-1"] == 1
+    assert manager._ip_counts["1.1.1.1"] == 1

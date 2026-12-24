@@ -17,6 +17,7 @@ from ..security import (
     clear_session_cookie,
     get_client_ip,
     hash_password_async,
+    is_valid_session_token,
     new_session_token,
     request_session_token,
     require_auth,
@@ -26,6 +27,7 @@ from ..security import (
 )
 from ..services import auth_limiter
 from ..services.auth_limiter import AuthRateLimited
+from ..ws.manager import ws_manager
 
 router = APIRouter()
 # ASCII dot-atom local part + hostname labels with an alphabetic TLD.
@@ -54,11 +56,20 @@ class SwitchTenantRequest(BaseModel):
 
 
 def _normalize_email(value: str) -> str:
+    """Strict normalization used for registration only."""
     email = value.strip().lower()
     if len(email) > 254 or not _EMAIL_RE.fullmatch(email):
         raise HTTPException(status_code=422, detail="Invalid email address")
     local_part, _, _ = email.partition("@")
     if len(local_part) > 64:
+        raise HTTPException(status_code=422, detail="Invalid email address")
+    return email
+
+
+def _normalize_login_email(value: str) -> str:
+    """Minimal normalization for login so legacy pre-hardening rows still work."""
+    email = value.strip().lower()
+    if not email or len(email) > 254:
         raise HTTPException(status_code=422, detail="Invalid email address")
     return email
 
@@ -154,7 +165,7 @@ async def register(body: RegisterRequest, response: Response, request: Request):
 
 @router.post("/login")
 async def login(body: LoginRequest, response: Response, request: Request):
-    email = _normalize_email(body.email)
+    email = _normalize_login_email(body.email)
     try:
         attempt = auth_limiter.begin_login_attempt(get_client_ip(request), email)
     except AuthRateLimited as exc:
@@ -222,12 +233,16 @@ async def switch_tenant(body: SwitchTenantRequest, request: Request):
 @router.post("/logout")
 async def logout(response: Response, request: Request):
     token = request_session_token(request)
-    if token is not None:
+    if is_valid_session_token(token):
         token_hash = session_token_hash(token)
-        user_id = auth_db.get_session_user_id(token_hash)
+        user_id = await asyncio.to_thread(auth_db.get_session_user_id, token_hash)
         if user_id is not None:
             # End the account's entire session family, not just the token that
             # happened to call logout (shared devices, leaked bearer tokens).
-            auth_db.delete_user_sessions(user_id)
+            session_ids = await asyncio.to_thread(
+                auth_db.get_user_session_ids, user_id
+            )
+            await asyncio.to_thread(auth_db.delete_user_sessions, user_id)
+            await ws_manager.close_sessions(session_ids)
     clear_session_cookie(response)
     return {"ok": True}
