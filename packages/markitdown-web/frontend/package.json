@@ -20,7 +20,7 @@
     "react-dropzone": "^20.2.3",
     "react-helmet-async": "^3.2.0",
     "react-hot-toast": "^2.6.1",
-    "react-i18next": "^18.0.3",
+    "react-i18next": "^18.0.5",
     "react-router-dom": "^7.18.8",
     "tailwindcss": "^4.3.5"
   },
